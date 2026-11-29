@@ -1,6 +1,6 @@
 'use strict';
 // Machine checks of the board facts behind hand lemmas 1-4 of 15.8.md (engine.js; a lone ball, every other ball is at most a single blocker).
-const fs=require('fs'),vm=require('vm'),path=require('path');const repo=path.join(__dirname,'..');
+const fs=require('fs'),vm=require('vm'),path=require('path');const repo=path.join(__dirname,'..','..');
 const ctx={TextEncoder,TextDecoder,Uint8Array,URL,URLSearchParams,atob,btoa,window:{}};vm.createContext(ctx);
 for(const f of ['engine.js','codec.js','levels.js','catalog.js'])vm.runInContext(fs.readFileSync(path.join(repo,f),'utf8'),ctx,{filename:f});
 const {Core,Codec,Collection}=vm.runInContext('({Core,Codec,Collection})',ctx);

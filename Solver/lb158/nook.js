@@ -3,7 +3,7 @@
 // Reports min real moves to reach k presses of its switch, and to get back out to the hall afterwards.
 // Model (two*.cpp): enter 1, first press 1, each further press 2 (leave+press), exit 1.
 const fs=require('fs'),vm=require('vm'),path=require('path');
-const repo='/home/claude/Kunundrum';
+const repo=require('path').join(__dirname,'..','..');
 const ctx={TextEncoder,TextDecoder,Uint8Array,URL,URLSearchParams,atob,btoa,window:{}};vm.createContext(ctx);
 for(const f of ['engine.js','codec.js','levels.js','catalog.js'])vm.runInContext(fs.readFileSync(path.join(repo,f),'utf8'),ctx,{filename:f});
 const {Core,Codec,Collection}=vm.runInContext('({Core,Codec,Collection})',ctx);

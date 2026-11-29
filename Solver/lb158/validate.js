@@ -1,6 +1,6 @@
 'use strict';
 const fs=require('fs'),vm=require('vm'),path=require('path');
-const repo='/home/claude/Kunundrum';
+const repo=require('path').join(__dirname,'..','..');
 const ctx={TextEncoder,TextDecoder,Uint8Array,URL,URLSearchParams,atob,btoa,window:{}};vm.createContext(ctx);
 for(const f of ['engine.js','codec.js','levels.js','catalog.js'])vm.runInContext(fs.readFileSync(path.join(repo,f),'utf8'),ctx,{filename:f});
 const {Core,Codec,Collection}=vm.runInContext('({Core,Codec,Collection})',ctx);

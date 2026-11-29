@@ -1,7 +1,7 @@
 'use strict';
 // Sound hall move graph for 15.8: one ball, every other ball treated as a free blocker (any single cell), all gate states of G7/G8,
 // all rotating-arrow phases, all four directions. Edges = landing cells (hall) or terminals (wing entry via row/col, nooks) found with engine.js.
-const fs=require('fs'),vm=require('vm'),path=require('path');const repo='/home/claude/Kunundrum';
+const fs=require('fs'),vm=require('vm'),path=require('path');const repo=require('path').join(__dirname,'..','..');
 const ctx={TextEncoder,TextDecoder,Uint8Array,URL,URLSearchParams,atob,btoa,window:{}};vm.createContext(ctx);
 for(const f of ['engine.js','codec.js','levels.js','catalog.js'])vm.runInContext(fs.readFileSync(path.join(repo,f),'utf8'),ctx,{filename:f});
 const {Core,Codec,Collection}=vm.runInContext('({Core,Codec,Collection})',ctx);

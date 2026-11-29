@@ -1,7 +1,7 @@
 'use strict';
 // Replays the saved 15.8 route in engine.js, maps every real state to a two10 abstract state and asks `two10 0 20 0 99 chk` whether each real move is a model step (cost 1).
 const fs=require('fs'),vm=require('vm'),path=require('path'),cp=require('child_process');
-const repo='/home/claude/Kunundrum';
+const repo=require('path').join(__dirname,'..','..');
 const ctx={TextEncoder,TextDecoder,Uint8Array,URL,URLSearchParams,atob,btoa,window:{}};vm.createContext(ctx);
 for(const f of ['engine.js','codec.js','levels.js','catalog.js'])vm.runInContext(fs.readFileSync(path.join(repo,f),'utf8'),ctx,{filename:f});
 const {Core,Codec,Collection}=vm.runInContext('({Core,Codec,Collection})',ctx);

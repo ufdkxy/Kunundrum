@@ -24,16 +24,17 @@
 
 ## 3. Optimality of the embedded solutions
 
-**298 of the 300 embedded solutions have been proven optimal** (certified lowest score; 7.3 and 30.4 were closed on 2026-11-22, 9.9 on 2026-11-26, see below). Two are **not proven**; the embedded route is the best known (an upper bound):
+**299 of the 300 embedded solutions have been proven optimal** (certified lowest score; 7.3 and 30.4 were closed on 2026-11-22, 9.9 on 2026-11-26, 15.8 on 2026-11-29, see below). One is **not proven** (10.10); the embedded route is the best known (an upper bound):
 
 | Level | Moves | Score | Known lower bound / notes |
 | --- | --- | --- | --- |
 | 10.10 | 107 | 107 | earlier computations proved ≥ 64; game's own best shown 108; route lowered 113 → 107 by a windowed optimizer (route windows with ≤ 5 free balls) outside the repo |
-| 15.8 | 29 | 29 | **optimal (29), settled 2026-11-29 by a board-reasoning proof** (15.8.md); brute force alone proved ≥ 22 moves (v0.25 `--disk-dir`, project owner's machine, 2026-11-26: reverse depth 9 in RAM, 278M states, 321 s; forward depth 12 on disk, 1.9B states in total of which 1.2B in the last layer, 1,560 s; the scratch disk then filled up while expanding the next layer). The earlier v0.19 run (forward 11 + reverse 10) gave the same bound. Forward layers still grow about 3.6x each (330M to 1.2B at depth 11 to 12) with about 8.6 candidates written per new state, so each further layer needs 3 to 4 times the disk and time; reaching 28 is out of range by brute force. Board-reasoning relaxation (15.8.md, lb158/): a two-wing relaxed game whose hall and shaft are generated from the real engine (two11.cpp) proves >= 29 (exact search finds nothing at <= 28; the model admits the saved 29-move route step by step), conditional on the hand lemmas; an earlier >= 29 with hand-written hall costs was unsound and was redone. A windowed optimizer finds no improvement (up to 8 free balls, 8M nodes per window) |
 
 **What closed 7.3 and 30.4:** `--max-score N` (N = best known score − 1) with forward BFS prunes hexagon boards drastically; 30.4 certifies score ≥ 27 in 59 s (9.6M states, 248 MB). Use it first on any hexagon board before trying other ideas.
 
 **What closed 9.9:** `--disk-dir` (v0.25) with the reverse set in RAM and the forward layers on disk found an **optimal 38-move route** (the beam search's 42 was not optimal): `Y2ldR2drdrG1rR2urdrB1ruR1dlY2uY1lY2rR2uB2dY1uR2lY1dR2rB1drG2ruY1dR2luG2ldrY2drG2uY2d`, now embedded in `levels.js`.
+
+**What closed 15.8:** not brute force (that proved only ≥ 22 moves: v0.25 `--disk-dir` on the project owner's machine, 2026-11-26, reverse depth 9 in RAM with 278M states in 321 s, forward depth 12 on disk with 1.9B states; each further layer needs 3 to 4 times the disk and time, and the scratch disk filled up) but a **board-reasoning proof that the embedded 29-move route is optimal** (2026-11-29, full write-up in `Solver/lb158/15.8.md`). Hand-proved lemmas bound the moves of the two switch pressers (both switches must be pressed, a presser making k presses needs ≥ 2k+3 moves, so at least 24 moves from the press count alone), and an exact search of a relaxed two-wing game (`Solver/lb158/two11.cpp`; hall and shaft moves generated mechanically from `engine.js`, exact shaft arrangement, 4 to 5 presses at most) finds no solution of 28 moves or fewer while still admitting the saved 29-move route move by move. The lemmas' board facts are machine-checked (`lemmas.js`), the model's moves are validated against `engine.js` (hundreds of thousands of random moves), and the search code was reviewed. A windowed optimizer also finds no shorter route (up to 8 free balls).
 
 Closing the gap means either raising the lower bound (exact search with parallelism / better pruning) or lowering the route (local optimizer). Either result is welcome; the primary goal is always a shortest solution.
 
