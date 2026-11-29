@@ -3,18 +3,21 @@
 using namespace std;
 typedef unsigned long long u64;
 #include "hall10.h"
-struct S{uint8_t occ[36];uint8_t n[4][10],nOff[4],nOn[4];uint8_t a,b,p1,p2,k1,k2,fl,sh[4];};
+#include "shaft11.h"
+struct S{uint8_t occ[36];uint8_t n[4][10],nOff[4],nOn[4];uint8_t a,b,p1,p2,k1,k2,fl;uint16_t sa;};
 typedef unsigned __int128 u128;
 struct Key{u128 v;bool operator==(const Key&o)const{return v==o.v;}};
 static const int GC[8]={0,13,10,3,18,31,28,21};
-static int isGoal[36];static int encC[531441],decC[128];static int NCMB;static void initC(){int n=0;for(int f=0;f<531441;f++){int t=f,sm=0;for(int i=0;i<12;i++){sm+=t%3;t/=3;}encC[f]=-1;if(sm<=2){encC[f]=n;decC[n++]=f;}}NCMB=n;}
+static int isGoal[36];static int *encC[4],*decC[4];static int NCMB[4];
+static void initC(){for(int c=0;c<4;c++){encC[c]=(int*)malloc(531441*sizeof(int));decC[c]=(int*)malloc(531441*sizeof(int));int n=0;bool nk=(c==1||c==3);
+  for(int f=0;f<531441;f++){int t=f,sm=0;bool ok=true;for(int i=0;i<12;i++){int d=t%3;t/=3;sm+=d;if(d&&((i<10&&i>=KC[c])||(i>=10&&!nk)))ok=false;}encC[c][f]=-1;if(ok&&sm<=2){encC[c][f]=n;decC[c][n++]=f;}}NCMB[c]=n;}}
 static Key pack(const S&s){u128 v=0;
   for(int i=0;i<36;i++){int o=s.occ[i];if(isGoal[i]){v=v*6+(o>=5?5:o);}else v=v*5+o;}
-  for(int c=0;c<4;c++){int f=s.nOn[c];f=f*3+s.nOff[c];for(int q=9;q>=0;q--)f=f*3+s.n[c][q];v=v*NCMB+encC[f];}for(int c=0;c<4;c++)v=v*3+s.sh[c];
+  for(int c=0;c<4;c++){int f=s.nOn[c];f=f*3+s.nOff[c];for(int q=9;q>=0;q--)f=f*3+s.n[c][q];v=v*NCMB[c]+encC[c][f];}v=v*NARR+s.sa;
   v=v*25+(s.k1*5+s.k2);return Key{v+1};}
 static const int goalLc[4]={0,13,10,3},goalRc[4]={18,31,28,21};
 static S unpack(const Key&k){S s;memset(&s,0,sizeof s);u128 v=k.v-1;int f=v%25;v/=25;s.k1=f/5;s.k2=f%5;s.a=s.k1&1;s.b=s.k2&1;s.p1=s.k1>0;s.p2=s.k2>0;
-  for(int c=3;c>=0;c--){s.sh[c]=v%3;v/=3;}for(int c=3;c>=0;c--){int g=decC[v%NCMB];v/=NCMB;for(int q=0;q<10;q++){s.n[c][q]=g%3;g/=3;}s.nOff[c]=g%3;g/=3;s.nOn[c]=g%3;}
+  s.sa=v%NARR;v/=NARR;for(int c=3;c>=0;c--){int g=decC[c][v%NCMB[c]];v/=NCMB[c];for(int q=0;q<10;q++){s.n[c][q]=g%3;g/=3;}s.nOff[c]=g%3;g/=3;s.nOn[c]=g%3;}
   for(int i=35;i>=0;i--){if(isGoal[i]){int o=v%6;v/=6;if(o==5){int c=0;for(int q=0;q<4;q++)if(goalLc[q]==i||goalRc[q]==i)c=q;o=5+c;}s.occ[i]=o;}else{s.occ[i]=v%5;v/=5;}}
   return s;}
 struct KH{size_t operator()(const Key&k)const{u64 a=(u64)k.v,b=(u64)(k.v>>64);u64 h=a*0x9E3779B97F4A7C15ULL;h^=(b+0x7F4A7C15ULL)*0xC2B2AE3D27D4EB4FULL;h^=h>>31;h*=0x94D049BB133111EBULL;return h^(h>>29);}};
@@ -43,7 +46,7 @@ static void slide(const bool*closed,const uint8_t*occ,int cur,int hd,bool moved,
       break;}}
   if(moved)out.push_back({0,cur});}
 static void computeClosed(const S&s,bool*cl){for(int i=0;i<36;i++)cl[i]=false;if(s.a)for(int k=0;k<3;k++)cl[L3[k]]=true;if(s.b)for(int k=0;k<3;k++)cl[R3[k]]=true;if(!s.b)cl[17]=true;if(!s.a)cl[35]=true;}
-static int hOf(const S&s){int h=0;for(int c=0;c<4;c++){h+=2*s.nOff[c]+3*s.nOn[c];for(int k=0;k<KC[c];k++)h+=FL[c][k]*s.n[c][k];}
+static int hOf(const S&s){int h=0;for(int c=0;c<4;c++){h+=2*s.nOff[c]+3*s.nOn[c]+ARR_SHC[s.sa][c]*FL[c][KS[c]];for(int k=0;k<KC[c];k++)h+=FL[c][k]*s.n[c][k];}
   for(int i=0;i<36;i++)if(s.occ[i]>=1&&s.occ[i]<=4)h++;
   int n1=s.nOff[1]+s.nOn[1],n2=s.nOff[3]+s.nOn[3];
   auto pitEmpty=[&](int base){static const int pc[6]={0,1,5,6,10,11};for(int k=0;k<6;k++){int v=s.occ[base+pc[k]];if(v>=1&&v<=4)return false;}return true;};
@@ -51,8 +54,6 @@ static int hOf(const S&s){int h=0;for(int c=0;c<4;c++){h+=2*s.nOff[c]+3*s.nOn[c]
   if(!s.p2)h+=n2?2:3;else if(s.b&&(s.occ[18]!=5||s.occ[28]!=7)&&pitEmpty(18))h+=n2?2:3;
   return h;}
 static int PCAP=99;
-#include "shaft10.h"
-static bool canEx(int c,const S&s){int d=0,p=1;for(int q=0;q<4;q++){d+=(2-s.sh[q])*p;p*=3;}return (FEAS[d]>>c)&1;}
 
 static bool terminal(const S&s){for(int c=0;c<4;c++)if(s.occ[goalL[c]]!=5+c||s.occ[goalR[c]]!=5+c)return false;return true;}
 static void place(S&t,int c,int cell){t.occ[cell]=(cell==goalL[c]||cell==goalR[c])?5+c:1+c;}
@@ -61,18 +62,19 @@ int main(int argc,char**argv){int B=atoi(argv[1]);CHK=argc>5&&string(argv[5])=="
   memset(idxAt,-1,sizeof idxAt);
   for(int i=0;i<18;i++){int x,y;if(i<15){x=2+i/5;y=1+i%5;}else{x=2+(i-15);y=6;}cxs[i]=x;cys[i]=y;cxs[i+18]=15-x;cys[i+18]=y;}
   for(int i=0;i<36;i++)idxAt[cxs[i]][cys[i]]=i;
-  initC();for(int i=0;i<8;i++)isGoal[GC[i]]=1;S s0;memset(&s0,0,sizeof s0);for(int c=0;c<4;c++){s0.n[c][KS[c]]=2;s0.sh[c]=2;}
-  if(CHK){auto rd=[&](S&q){memset(&q,0,sizeof q);int v;for(int i=0;i<36;i++){scanf("%d",&v);q.occ[i]=v;}for(int c=0;c<4;c++)for(int k=0;k<10;k++){scanf("%d",&v);q.n[c][k]=v;}for(int c=0;c<4;c++){scanf("%d",&v);q.nOff[c]=v;}for(int c=0;c<4;c++){scanf("%d",&v);q.nOn[c]=v;}scanf("%d",&v);q.k1=v;scanf("%d",&v);q.k2=v;for(int c=0;c<4;c++){scanf("%d",&v);q.sh[c]=v;}};S x,y;rd(x);rd(y);s0=unpack(pack(x));TGT=pack(y);}
+  initC();for(int i=0;i<8;i++)isGoal[GC[i]]=1;S s0;memset(&s0,0,sizeof s0);for(int c=0;c<4;c++){(void)c;}
+  if(CHK){auto rd=[&](S&q){memset(&q,0,sizeof q);int v;for(int i=0;i<36;i++){scanf("%d",&v);q.occ[i]=v;}for(int c=0;c<4;c++)for(int k=0;k<10;k++){scanf("%d",&v);q.n[c][k]=v;}for(int c=0;c<4;c++){scanf("%d",&v);q.nOff[c]=v;}for(int c=0;c<4;c++){scanf("%d",&v);q.nOn[c]=v;}scanf("%d",&v);q.k1=v;scanf("%d",&v);q.k2=v;scanf("%d",&v);q.sa=v;};S x,y;rd(x);rd(y);s0=unpack(pack(x));TGT=pack(y);}
   for(int i=0;i<8;i++)isGoal[GC[i]]=1;int LG=argc>2?atoi(argv[2]):26;size_t CAP=argc>3?atoll(argv[3]):0;PCAP=argc>4?atoi(argv[4]):99;Table seen(LG);vector<Key> layer{pack(s0)};seen.insert(layer[0]);int g=0;vector<vector<Key>> lays{layer};vector<vector<int>> pars{vector<int>{0}};
   while(!layer.empty()&&g<(CAP?200:B)){vector<Key> nxt;vector<int> npar;bool found=false;int curP=0;
     auto add=[&](const S&t){if(!CAP&&g+1+hOf(t)>B)return;Key k=pack(t);if(CHK&&k==TGT)HIT=true;if(seen.insert(k)){nxt.push_back(k);if(CAP)npar.push_back(curP);if(terminal(t))found=true;}};
     for(size_t li=0;li<layer.size();li++){curP=li;const Key kk=layer[li];S s=unpack(kk);bool cl[36];computeClosed(s,cl);vector<Out> outs;
       // hall classes (generated from the real engine); an edge that needs a blocker is allowed only if another ball can stand there
-      int nH=0,nS=0,nW=0;for(int c=0;c<4;c++){for(int k=0;k<KC[c];k++)nH+=s.n[c][k];nH-=s.sh[c];nS+=s.sh[c];nH+=s.nOff[c]+s.nOn[c];}for(int i=0;i<36;i++)if(s.occ[i])nW++;
+      int nH=0,nS=0,nW=0;for(int c=0;c<4;c++){for(int k=0;k<KC[c];k++)nH+=s.n[c][k];nS+=ARR_SHC[s.sa][c];nH+=s.nOff[c]+s.nOn[c];}for(int i=0;i<36;i++)if(s.occ[i])nW++;
       auto AV=[&](int mH,int mS,int mW){int av=1;if(nH-mH>=1)av|=2;if(nS-mS>=1)av|=4;if(nW-mW>=1)av|=8;return av;};
       auto OV=[&](const int(&A)[4][4],int av,int c){int r=0;for(int v=0;v<4;v++)if(av>>v&1)r|=A[v][c];return r;};
       auto OK=[&](const int(&A)[4][4][10],int av,int c,int k){int r=0;for(int v=0;v<4;v++)if(av>>v&1)r|=A[v][c][k];return r;};
-      for(int c=0;c<4;c++){bool shOK=s.sh[c]>0&&canEx(c,s);
+      for(int q=0;q<MAXDEG;q++){int nx=ARR_NXT[s.sa][q];if(nx<0)break;S t=s;t.sa=nx;add(t);} /* internal shaft move */
+      for(int c=0;c<4;c++){
         if(s.nOff[c]){int av=AV(1,0,0),m=OV(NKX,av,c);for(int k=0;k<KC[c];k++)if(m>>k&1){S t=s;t.nOff[c]--;t.n[c][k]++;add(t);}}
         if(s.nOn[c]){S t=s;t.nOn[c]--;t.nOff[c]++;add(t);}
         if(s.nOn[c]){int av=AV(1,0,0),m=OV(NKXS,av,c);for(int k=0;k<KC[c];k++)if(m>>k&1){S t=s;t.nOn[c]--;t.n[c][k]++;add(t);}}
@@ -81,15 +83,15 @@ int main(int argc,char**argv){int B=atoi(argv[1]);CHK=argc>5&&string(argv[5])=="
           if(c==1){if(!s.a){for(int k=0;k<3;k++)if(s.occ[L3[k]])ok=false;}else if(s.occ[35])ok=false;if(s.k1+s.k2>=PCAP||s.k1>=4)ok=false;if(ok){t.a^=1;t.p1=1;t.k1++;}}
           else{if(!s.b){for(int k=0;k<3;k++)if(s.occ[R3[k]])ok=false;}else if(s.occ[17])ok=false;if(s.k1+s.k2>=PCAP||s.k2>=4)ok=false;if(ok){t.b^=1;t.p2=1;t.k2++;}}
           if(ok){t.nOff[c]--;t.nOn[c]++;add(t);}}
-        for(int k=0;k<KC[c];k++){int fc=s.n[c][k]-(k==KS[c]?s.sh[c]:0);
-          for(int sg=0;sg<2;sg++){if(sg==0){if(fc<=0)continue;}else if(k!=KS[c]||!shOK)continue;
-            auto take=[&](S&t){t.n[c][k]--;if(sg)t.sh[c]--;};int av=sg?AV(0,1,0):AV(1,0,0);int ed=OK(ED,av,c,k),fg=OK(FLG,av,c,k);
-            for(int j=0;j<KC[c];j++)if(ed>>j&1){S t=s;take(t);t.n[c][j]++;add(t);}
-            if(sg){S t=s;t.sh[c]--;add(t);} /* shaft ball leaves the shaft but stays in the same class */
-            if((fg&16)&&(c==1||c==3)){S t=s;take(t);t.nOff[c]++;add(t);}
-            static const int DOOR[4]={17,17,35,35},HD[4]={2,1,3,1};
-            for(int e=0;e<4;e++)if((fg>>e&1)&&!cl[DOOR[e]]&&!s.occ[DOOR[e]]){outs.clear();slide(cl,s.occ,DOOR[e],HD[e],true,c,outs);for(auto&o:outs)if(o.t==0){S t=s;take(t);place(t,c,o.cell);add(t);}}
-          }}
+        auto act=[&](int sg,int k,int nsa,int colx){
+          auto take=[&](S&t){if(sg)t.sa=nsa;else t.n[c][k]--;};int av=sg?AV(0,1,0):AV(1,0,0);int ed=OK(ED,av,c,k),fg=OK(FLG,av,c,k);if(sg){ed=0;fg=0;for(int v=0;v<4;v++)if(av>>v&1){ed|=SHE[v][c][colx];fg|=SHF[v][c][colx];}}
+          for(int j=0;j<KC[c];j++)if(ed>>j&1){S t=s;take(t);t.n[c][j]++;add(t);}
+          if((fg&16)&&(c==1||c==3)){S t=s;take(t);t.nOff[c]++;add(t);}
+          static const int DOOR[4]={17,17,35,35},HD[4]={2,1,3,1};
+          for(int e=0;e<4;e++)if((fg>>e&1)&&!cl[DOOR[e]]&&!s.occ[DOOR[e]]){outs.clear();slide(cl,s.occ,DOOR[e],HD[e],true,c,outs);for(auto&o:outs)if(o.t==0){S t=s;take(t);place(t,c,o.cell);add(t);}}
+        };
+        for(int k=0;k<KC[c];k++)if(s.n[c][k]>0)act(0,k,0,0);
+        for(int col=0;col<2;col++)if(ARR_TOP[s.sa][col]==c)act(1,KS[c],ARR_EXI[s.sa][col],col);
       }
       // region moves
       for(int i=0;i<36;i++){int v=s.occ[i];if(v<1||v>4)continue;int c=v-1;uint8_t occ2[36];memcpy(occ2,s.occ,36);occ2[i]=0;

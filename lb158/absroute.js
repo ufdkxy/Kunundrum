@@ -7,19 +7,20 @@ for(const f of ['engine.js','codec.js','levels.js','catalog.js'])vm.runInContext
 const {Core,Codec,Collection}=vm.runInContext('({Core,Codec,Collection})',ctx);
 const e=Collection.entries.find(x=>x.id==='15.8');const ex={};const board=Codec.decodeBoard(e.code,undefined,ex);
 const sol=Codec.decodeRouteCode(board,ex.route);
-const CM=JSON.parse(fs.readFileSync(process.argv[2]));const bin=process.argv[3];
+const CM=JSON.parse(fs.readFileSync(process.argv[2]));const bin=process.argv[3];const ARR=JSON.parse(fs.readFileSync(process.argv[4]));
 const cx=[],cy=[],idx={};for(let i=0;i<18;i++){let x,y;if(i<15){x=2+Math.floor(i/5);y=1+i%5;}else{x=2+(i-15);y=6;}cx[i]=x;cy[i]=y;cx[i+18]=15-x;cy[i+18]=y;}
 for(let i=0;i<36;i++)idx[cx[i]+','+cy[i]]=i;
 const NK={G:{cells:['1,9','1,10','2,9','2,10'],sw:'1,10'},Y:{cells:['13,9','13,10','14,9','14,10'],sw:'14,10'}};
 const inShaft=(x,y)=>(x===7||x===8)&&y>=2&&y<=5;
 let st=Core.createInitialState(board);const left={};let k=[0,0];
-function abst(st){const occ=Array(36).fill(0),n=[...Array(4)].map(()=>Array(10).fill(0)),nOff=[0,0,0,0],nOn=[0,0,0,0],sh=[0,0,0,0];
+function abst(st){const occ=Array(36).fill(0),n=[...Array(4)].map(()=>Array(10).fill(0)),nOff=[0,0,0,0],nOn=[0,0,0,0];const sa=[[0,0,0,0],[0,0,0,0]];
   for(const b of st.balls){const ci='RGBY'.indexOf(b.color),key=b.x+','+b.y;
     if(!inShaft(b.x,b.y))left[b.id]=true;
     if(idx[key]!==undefined){occ[idx[key]]=b.locked?5+ci:1+ci;continue;}
     const nk=NK[b.color];if(nk&&nk.cells.includes(key)){if(key===nk.sw)nOn[ci]++;else nOff[ci]++;continue;}
-    const cl=CM[b.color][key];if(cl===undefined)throw new Error('no class for '+b.color+' '+key);n[ci][cl]++;if(!left[b.id]&&inShaft(b.x,b.y))sh[ci]++;}
-  return [...occ,...n.flat(),...nOff,...nOn,k[0],k[1],...sh].join(' ');}
+    if(!left[b.id]&&inShaft(b.x,b.y)){sa[b.x-7][5-b.y]=ci+1;continue;}const cl=CM[b.color][key];if(cl===undefined)throw new Error('no class for '+b.color+' '+key);n[ci][cl]++;}
+  const ak=sa.map(c=>c.join('')).join('|');if(ARR[ak]===undefined)throw new Error('shaft arrangement outside table '+ak);
+  return [...occ,...n.flat(),...nOff,...nOn,k[0],k[1],ARR[ak]].join(' ');}
 const states=[abst(st)];let step=0,bad=0,skipped=0;
 const resolve=Core.createResolver();
 for(const t of Core.parseSolution(sol)){
