@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.8.4'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.9.0'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -445,7 +445,7 @@ async function newRandom() {
   try {
     const result = await window.KunEditor.generate(width, height);
     if (!result) toast('No random board could be generated at this size.', true);
-    else if (result.failed) toast(result.solverError ? 'The solver failed: ' + result.solverError.message : 'No board with a proven optimal route was found within 10 s. Try again.', true);
+    else if (result.failed) toast(result.solverError ? 'The solver failed: ' + result.solverError.message : 'No board with a proven optimal route was found within 30 s. Try again.', true);
     else if (board !== started) { /* another board was opened meanwhile: discard */ }
     else {
       const next = result.board;

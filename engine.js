@@ -300,24 +300,27 @@ function ballLabels(state           )                         {
   return labels;
 }
 
-function applyMove(state           , board       , ballId        , direction           , choices              = [])             {
+/** The static lookup tables of a board that `applyMove` needs (walls, arrows, hexes, teleports, tunnel hops). Optional: pass the result as the last
+ * argument of `applyMove` to avoid rebuilding them for every move (the generator makes hundreds of thousands of moves on one board). The board must not change afterwards. */
+function prepare(board) {
+  const tunnelHops = new Map();
+  for (const t of board.tunnels ?? []) { tunnelHops.set(`${t.a.x},${t.a.y},${t.a.side}`, t.b); tunnelHops.set(`${t.b.x},${t.b.y},${t.b.side}`, t.a); }
+  return { fixed: new Set(board.walls.map(posKey)), arrows: new Map(board.arrows.map(a => [posKey(a), a])), hexes: new Map(board.hexes.map(h => [posKey(h), h])), teleportCells: new Map(board.teleports.map(t => [posKey(t), t])), tunnelHops, light: false };
+}
+function applyMove(state           , board       , ballId        , direction           , choices              = [], prepared = null)             {
   const ball = state.balls.find(b => b.id === ballId);
   const fail = (kind                              , message        , path              = [])             => ({ kind, message, path });
   if (!ball) return fail("error", `There is no ball named ${ballId}.`);
   if (ball.locked) return fail("blocked", `That ${COLOR_NAMES[ball.color].toLowerCase()} ball is docked and cannot move.`);
-  const label = ballLabels(state)[ballId];
+  const light = !!(prepared && prepared.light); // light: the caller wants only kind, state and path (the generator's search); no label or notation is built
+  const label = light ? "" : ballLabels(state)[ballId];
   if (!DIRECTIONS.includes(direction) || choices.some(c => !DIRECTIONS.includes(c))) return fail("error", "Directions must be u, d, l, or r.");
   if (choices.length > 2) return fail("error", "A move takes at most two rotating-arrow orientations.");
   const path              = [{ x: ball.x, y: ball.y }];
   const others = state.balls.filter(b => b.id !== ballId);
   const occupied = new Set(others.map(posKey));
-  const fixed = new Set(board.walls.map(posKey));
   const activeGates = new Set(board.gates.filter(g => state.gateActive[g.id]).map(posKey));
-  const arrows = new Map(board.arrows.map(a => [posKey(a), a]));
-  const hexes = new Map(board.hexes.map(h => [posKey(h), h]));
-  const teleportCells = new Map(board.teleports.map(t => [posKey(t), t]));
-  const tunnelHops = new Map        ();
-  for (const t of board.tunnels ?? []) { tunnelHops.set(`${t.a.x},${t.a.y},${t.a.side}`, t.b); tunnelHops.set(`${t.b.x},${t.b.y},${t.b.side}`, t.a); }
+  const { fixed, arrows, hexes, teleportCells, tunnelHops } = prepared || prepare(board);
   const consumed = new Set(state.consumedHexIds);
   const visited = new Set        ();
   const events           = [];
@@ -405,7 +408,7 @@ function applyMove(state           , board       , ballId        , direction    
     ballId, label, direction, choices: choices.slice(), scoreDelta,
     from: { x: ball.x, y: ball.y }, to: end, notation: "",
   };
-  record.notation = formatMove(record);
+  if (!light) record.notation = formatMove(record);
   return { kind: "ok", state: nextState, path, record, events, phases };
 }
 
@@ -503,5 +506,5 @@ function formatSolution(records                                                 
   return groups.join("");
 }
 
-return {validateBoard,HEX_VALUES,arrowOrientation,applyMoveAtPhase,teleportExit,createInitialState,applyMove,isComplete,parseSolution,resolveBallId,createResolver,unlockedBalls,ballLabels,formatMove,formatSolution,COLOR_NAMES,DIRECTION_NAMES};
+return {prepare,validateBoard,HEX_VALUES,arrowOrientation,applyMoveAtPhase,teleportExit,createInitialState,applyMove,isComplete,parseSolution,resolveBallId,createResolver,unlockedBalls,ballLabels,formatMove,formatSolution,COLOR_NAMES,DIRECTION_NAMES};
 })();
