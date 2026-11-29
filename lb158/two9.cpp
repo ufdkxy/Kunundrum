@@ -77,8 +77,8 @@ int main(int argc,char**argv){int B=atoi(argv[1]);
         if(s.nOff[c]){S t=s;t.nOff[c]--;t.pA[c]++;add(t);}
         if(s.nOn[c]){S t=s;t.nOn[c]--;t.nOff[c]++;add(t);}
         if((c==1||c==3)&&s.nOff[c]&&!s.nOn[c]){S t=s;bool ok=true;
-          if(c==1){if(!s.a){for(int k=0;k<3;k++)if(s.occ[L3[k]])ok=false;}else if(s.occ[35])ok=false;if(s.k1+s.k2>=PCAP)ok=false;if(ok){t.a^=1;t.p1=1;t.k1++;}}
-          else{if(!s.b){for(int k=0;k<3;k++)if(s.occ[R3[k]])ok=false;}else if(s.occ[17])ok=false;if(s.k1+s.k2>=PCAP)ok=false;if(ok){t.b^=1;t.p2=1;t.k2++;}}
+          if(c==1){if(!s.a){for(int k=0;k<3;k++)if(s.occ[L3[k]])ok=false;}else if(s.occ[35])ok=false;if(s.k1+s.k2>=PCAP||s.k1>=4)ok=false;if(ok){t.a^=1;t.p1=1;t.k1++;}}
+          else{if(!s.b){for(int k=0;k<3;k++)if(s.occ[R3[k]])ok=false;}else if(s.occ[17])ok=false;if(s.k1+s.k2>=PCAP||s.k2>=4)ok=false;if(ok){t.b^=1;t.p2=1;t.k2++;}}
           if(ok){t.nOff[c]--;t.nOn[c]++;add(t);}}
         // entries from A (pA or nOff)
         for(int src=0;src<2;src++){bool has=src==0?(hallA||shOK):s.nOff[c]>0;if(!has)continue;
