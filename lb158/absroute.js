@@ -32,3 +32,6 @@ for(const t of Core.parseSolution(sol)){
   if(r!=='HIT'){bad++;console.log(step,r,m.record.notation);console.log('  from',a);console.log('  to  ',b2);}
   states.push(b2);}
 console.log('moves',step,'model steps missing',bad,'no-ops',skipped);
+// heuristic admissibility along the real route: h(state_i) must not exceed the remaining real cost (moves left)
+let hbad=0,hmax=0;states.forEach((a,i)=>{const h=+cp.spawnSync(bin,['0','20','0','99','chk','h'],{input:a+'\n',encoding:'utf8'}).stdout.trim();const left=step-i;hmax=Math.max(hmax,h-left);if(h>left){hbad++;console.log('h too big at step',i,'h',h,'moves left',left);}});
+console.log('heuristic check: states',states.length,'violations',hbad,'; h at start',+cp.spawnSync(bin,['0','20','0','99','chk','h'],{input:states[0]+'\n',encoding:'utf8'}).stdout.trim(),'of',step);
