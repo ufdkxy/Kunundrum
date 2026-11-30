@@ -28,8 +28,12 @@ const Generator = (() => {
     teleports: { 2: 33, 4: 32, 5: 12, 6: 13, 8: 27, 10: 2 }, // endpoints
     tunnels: { 1: 14, 2: 16, 3: 8, 4: 7, 7: 1 },             // pairs
     gates: { 1: 9, 2: 25, 3: 8, 4: 18, 5: 7, 6: 6, 7: 2, 8: 3, 9: 1, 10: 3, 11: 1, 13: 1, 14: 1, 15: 1, 16: 1 },
-    groups: { 1: 47, 2: 19, 3: 7, 4: 14 },                  // switch groups on levels with gates
+    groups: { 1: 47, 2: 19, 3: 21 },                        // switch groups on levels with gates (the catalog's 4+ groups are folded into 3: gates are capped at MAX_GATES)
   };
+  const MAX_GATES = 5; // the catalog has up to 20 gates, but gates the optimal route does not need are clutter; fewer, more meaningful gates (user, 2026-11-30)
+  // Board sizes of the 230 catalog levels with 48 <= area <= 100 and height >= 6 (number of levels; the catalog's 70 smaller or flatter boards are left out on purpose).
+  const SIZES = { '10x6': 114, '10x8': 21, '9x6': 14, '10x7': 12, '12x8': 12, '11x7': 10, '12x7': 6, '8x6': 4, '9x7': 4, '11x6': 4, '7x7': 4, '9x8': 4, '8x7': 4, '8x8': 3, '11x9': 3, '9x9': 2, '10x10': 2, '7x9': 1, '6x8': 1, '13x7': 1, '13x6': 1, '8x9': 1 };
+  const randomSize = () => { const [width, height] = weighted(SIZES).split('x').map(Number); return { width, height }; };
   const TUNNEL_GEOMETRY = { opposite: 52, perpendicular: 32, same: 11, aligned: 4 }; // pair relation of the two openings
 
   /** What a board will contain: element counts drawn like the catalog (arrows, gates and tunnels scale with the board area, 65 cells = 1). */
@@ -39,7 +43,7 @@ const Generator = (() => {
     if (Math.random() < RATES.teleports) profile.teleports = +weighted(TABLES.teleports);
     if (Math.random() < RATES.tunnels) profile.tunnels = Math.max(1, Math.round(+weighted(TABLES.tunnels) * scale));
     if (Math.random() < RATES.gates) {
-      const total = Math.min(16, Math.max(1, Math.round(+weighted(TABLES.gates) * scale))), count = Math.min(+weighted(TABLES.groups), total);
+      const total = Math.min(MAX_GATES, Math.max(1, Math.round(+weighted(TABLES.gates) * scale))), count = Math.min(+weighted(TABLES.groups), total);
       const sizes = Array(count).fill(1);
       for (let i = count; i < total; i++) sizes[rnd(count)]++;
       profile.groups = sizes.map(size => ({ size, switches: Math.random() < 0.22 ? 2 : 1 }));
@@ -153,7 +157,9 @@ const Generator = (() => {
     for (const group of profile.groups) {
       const ids = [];
       for (let i = 0; i < group.size && room(); i++) {
-        const cells = free(), doors = cells.filter(door), c = grab(Math.random() < 0.7 && doors.length ? doors : cells);
+        const apart = free().filter(c => !out.gates.some(g => Math.abs(g.x - c.x) + Math.abs(g.y - c.y) <= 1)); // no two gates side by side (a row of gates in a corridor is one gate)
+        if (!apart.length) break;
+        const doors = apart.filter(door), c = grab(Math.random() < 0.7 && doors.length ? doors : apart);
         const id = `G${out.gates.length + 1}`; ids.push(id);
         out.gates.push({ id, x: c.x, y: c.y, active: Math.random() < 0.5 });
       }
@@ -206,10 +212,15 @@ const Generator = (() => {
     for (const [controls, switches] of Object.entries(groups)) {
       const gates = (board.gates || []).filter(g => switches[0].controls.includes(g.id)).map(g => g.id);
       if (!gates.length) continue;
+      const gateKeys = gates.map(id => `G${id}`), pressKey = `P${controls}`;
       list.push({
-        keys: [`G${controls}`, `P${controls}`], mark: `G${controls}`,
-        alt: (pre) => gates.map(id => ({ pre: { ...pre, gateActive: { ...pre.gateActive, [id]: !pre.gateActive[id] } }, board })),
+        keys: [pressKey, ...gateKeys], ok: used => used.has(pressKey) && gateKeys.some(k => used.has(k)), // a group is meaningful if it is pressed and at least one of its gates mattered
+        alt: pre => gates.map(id => ({ pre: { ...pre, gateActive: { ...pre.gateActive, [id]: !pre.gateActive[id] } }, board, mark: `G${id}` })),
         strip: b => ({ ...b, gates: b.gates.filter(g => !gates.includes(g.id)), switches: b.switches.filter(s => groupKey(s) !== controls) }),
+        trim: used => b => { // a meaningful group loses its gates that nothing needed
+          const gone = gates.filter(id => !used.has(`G${id}`));
+          return gone.length ? { ...b, gates: b.gates.filter(g => !gone.includes(g.id)), switches: b.switches.map(sw => groupKey(sw) === controls ? { ...sw, controls: sw.controls.filter(id => !gone.includes(id)) } : sw) } : b;
+        },
       });
     }
     return list;
@@ -223,7 +234,7 @@ const Generator = (() => {
     for (const el of elements) {
       for (const v of el.alt(pre, board)) {
         const r = move(v.pre, v.board, id, d);
-        if (r.kind !== 'ok' || endOf(r, id) !== expected) { used.add(el.mark); break; }
+        if (r.kind !== 'ok' || endOf(r, id) !== expected) { used.add(v.mark || el.mark); break; }
       }
     }
     const ball = result.state.balls.find(b => b.id === id), sw = (board.switches || []).find(s => s.x === ball.x && s.y === ball.y);
@@ -247,11 +258,12 @@ const Generator = (() => {
   /** True if a mechanic kind that the board has would vanish altogether: none of its elements is fully used. Such a board is rejected, so the mechanics drawn from the catalog rates are the ones that end up on boards. */
   const lostKind = (elements, used) => {
     const kinds = {};
-    for (const el of elements) { const kind = kindOfKey(el.keys[0]); kinds[kind] = kinds[kind] || el.keys.every(k => used.has(k)); }
+    for (const el of elements) { const kind = kindOfKey(el.keys[0]); kinds[kind] = kinds[kind] || okOf(el, used); }
     return Object.values(kinds).some(ok => !ok);
   };
-  const unusedOf = (board, used) => elementsOf(Core.validateBoard(board)).filter(el => !el.keys.every(k => used.has(k)));
-  const stripAll = (board, elements) => elements.reduce((b, el) => el.strip(b), board);
+  const okOf = (el, used) => el.ok ? el.ok(used) : el.keys.every(k => used.has(k));
+  /** The board without the elements the route did not use (a gate group keeps only the gates that mattered). */
+  const prune = (board, elements, used) => elements.reduce((b, el) => okOf(el, used) ? (el.trim ? el.trim(used)(b) : b) : el.strip(b), board);
 
   // ---- Reverse walk ----
   const same = (a, b) => { const ka = Object.keys(a); return ka.length === Object.keys(b).length && ka.every(k => a[k] === b[k]); };
@@ -367,7 +379,7 @@ const Generator = (() => {
     const start = state.balls.map(b => ({ color: b.color, x: b.x, y: b.y }));
     const wallColor = [undefined, 'R', 'G'][Math.floor(Math.random() * 3)]; // cosmetic: blue (absent), red or green walls
     let draft = { id: 'generated', title: 'Random', ...(wallColor ? { wallColor } : {}), width: w, height: h, walls: wallList(walls), balls: start, goals, arrows: board.arrows.map(a => ({ ...a })), gates: board.gates.map(g => ({ id: g.id, x: g.x, y: g.y, active: state.gateActive[g.id] })), switches: board.switches.map(s => ({ id: s.id, x: s.x, y: s.y, controls: s.controls.slice() })), teleports: board.teleports.map(t => ({ id: t.id, color: t.color, x: t.x, y: t.y, active: state.teleportActive[t.id] })), tunnels: (board.tunnels || []).map(t => ({ a: { ...t.a }, b: { ...t.b } })), hexes: [] };
-    draft = stripAll(draft, elements.filter(el => !el.keys.every(k => used.has(k))));
+    draft = prune(draft, elements, used);
     let valid;
     try { valid = Core.validateBoard(draft); } catch { return null; }
     let replay = Core.createInitialState(valid);
@@ -400,10 +412,12 @@ const Generator = (() => {
     } catch { return false; }
   }
 
-  /** One walk-built candidate of the given size (no solver involved), or null if none was found in 1000 attempts (very small boards). */
-  function candidate(width, height) {
-    const profile = makeProfile(width, height); // drawn once: boards that are hard to build must not be dropped in favour of plain ones, or the mechanic rates drift
-    for (let attempts = 1; attempts <= 1000; attempts++) {
+  /** One walk-built candidate of the given size (no solver involved), or null if none was found in 1000 attempts (very small boards) or before
+   *  `until` (a Date.now() value). A profile that keeps failing (too many elements for the board) is replaced after 120 wall layouts. */
+  function candidate(width, height, until = Infinity) {
+    let profile = makeProfile(width, height); // drawn once per 120 attempts: boards that are hard to build must not be dropped in favour of plain ones, or the mechanic rates drift
+    for (let attempts = 1; attempts <= 1000 && Date.now() < until; attempts++) {
+      if (attempts % 120 === 0) profile = makeProfile(width, height);
       const result = attempt(width, height, profile);
       if (result) return { ...result, attempts };
     }
@@ -414,7 +428,7 @@ const Generator = (() => {
   const kindsOf = board => [['arrows', 'arrows'], ['teleports', 'teleports'], ['tunnels', 'tunnels'], ['gates', 'gates']].filter(([k]) => (board[k] || []).length).map(([, name]) => name);
 
   /**
-   * A random board of the given size. Resolves to null if the size is too small.
+   * A random board. `width`/`height` omitted: the size is drawn like the catalog's (SIZES); given sizes below 3 x 3 resolve to null.
    * Without `solve`: the first walk-built candidate, carrying the walk's route (not necessarily shortest).
    * With `solve(code, {seconds}) -> Promise<solver result>` (the app passes KunSolver.solve): candidates are solved one after another until one has
    * a replay-verified OPTIMAL route of at least `minMoves` moves, or `seconds` (total, default 30) run out. Elements the optimal route does not use are
@@ -422,7 +436,8 @@ const Generator = (() => {
    * candidate so far is returned (`short: true` if below `minMoves`), or {failed: true} if none was proven. Solver errors on a candidate skip it;
    * the same error on every candidate is reported as `solverError`.
    */
-  async function generate({ width = 10, height = 7, solve = null, seconds = 30, minMoves = 12, perSolve = 5, now = () => Date.now() } = {}) {
+  async function generate({ width = null, height = null, solve = null, seconds = 30, minMoves = 12, perSolve = 5, now = () => Date.now() } = {}) {
+    if (width == null || height == null) ({ width, height } = randomSize()); // one size per call, drawn like the catalog's (area 48-100, height >= 6)
     if (width < 3 || height < 3) return null;
     await pause();
     if (!solve) return candidate(width, height);
@@ -434,8 +449,8 @@ const Generator = (() => {
       return r && r.hasSolution && r.status === 'OPTIMAL' && replays(board, r.solution) ? r : null;
     };
     while (now() < deadline - 300) {
-      const cand = candidate(width, height);
-      if (!cand) return null;
+      const cand = candidate(width, height, deadline);
+      if (!cand) break; // time ran out (or the size is hopeless): best so far or a failure report below
       tried++;
       let r, board = cand.board;
       try {
@@ -443,10 +458,10 @@ const Generator = (() => {
         solved++;
         if (r) {
           const used = routeUsage(board, r.solution);
-          if (used && lostKind(elementsOf(Core.validateBoard(board)), used)) { await pause(); continue; } // the optimal route ignores a whole mechanic: try another board
-          const junk = used ? unusedOf(board, used) : [];
-          if (junk.length && now() < deadline - 300) {
-            const slim = stripAll(board, junk);
+          const elements = used ? elementsOf(Core.validateBoard(board)) : [];
+          if (used && lostKind(elements, used)) { await pause(); continue; } // the optimal route ignores a whole mechanic: try another board
+          const slim = used ? prune(board, elements, used) : board;
+          if (JSON.stringify(slim) !== JSON.stringify(board) && now() < deadline - 300) {
             try { const r2 = await run(slim); if (r2 && r2.moves === r.moves) { board = slim; r = r2; } } catch { /* keep the unpruned board */ }
           }
         }
@@ -462,6 +477,6 @@ const Generator = (() => {
     return { failed: true, tried, solverError: solved === 0 ? solverError : null };
   }
 
-  return { generate, candidate, kindsOf, predecessors, floorCells };
+  return { generate, candidate, kindsOf, predecessors, floorCells, randomSize };
 })();
 if (typeof module !== 'undefined') module.exports = Generator;

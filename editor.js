@@ -445,9 +445,9 @@ function solverClient(){ // solver-client.js is loaded on first use (the Solver 
  if(window.KunSolver)return Promise.resolve(window.KunSolver);
  return new Promise((resolve,reject)=>{const s=document.createElement('script');s.src='./solver-client.js';s.onload=()=>resolve(window.KunSolver);s.onerror=()=>reject(new Error('Could not load the solver files.'));document.head.append(s);});
 }
-async function generateResult(width,height){ // shared with the New random button in the bottom bar (app.js)
+async function generateResult(){ // shared with the New random button in the bottom bar (app.js)
  const client=await solverClient();
- return Generator.generate({width,height,seconds:30,minMoves:12,
+ return Generator.generate({seconds:30,minMoves:12,
   solve:(code,options)=>{const job=client.solve(code,{algorithm:'auto',maxMemoryMB:1000,...options});return job.promise.then(r=>{const check=client.verifyResult(r,code);if(!check.ok)throw new Error(check.error);return r;});}});
 }
 async function generateBoard(){
@@ -455,12 +455,12 @@ async function generateBoard(){
  const link=$('editor-generate'),label=link.textContent,old=E.draft,before=snapshot();
  generating=true;link.disabled=true;link.textContent='Generating...';setStatus('');
  try{
-  const result=await generateResult(old.width,old.height);
-  if(!result){setStatus('No random board could be generated at this size (try at least 3 x 3).',true);return;}
+  const result=await generateResult();
+  if(!result){setStatus('No random board could be generated.',true);return;}
   if(result.failed){setStatus(result.solverError?'The solver failed: '+result.solverError.message:'No board with a proven optimal route was found within 30 s. Try again.',true);return;}
   if(!E.active||snapshot()!==before){setStatus('The board was changed meanwhile: the generated board was discarded.',true);return;}
   const prev=snapshot();setReview(null,false);E.draft=result.board;E.openSig=null;E.selected=null;remember(prev);refresh();renderDraft();
-  setStatus(`Random ${old.width} x ${old.height} board generated, optimal route ${result.moves} moves`+(result.short?' (below the target length of 12; the 30 s limit ran out).':'.'));
+  setStatus(`Random ${result.board.width} x ${result.board.height} board generated, optimal route ${result.moves} moves`+(result.short?' (below the target length of 12; the 30 s limit ran out).':'.'));
  }catch(e){setStatus('Generating failed: '+e.message,true);}
  finally{generating=false;link.disabled=false;link.textContent=label;}
 }
