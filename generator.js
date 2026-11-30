@@ -217,8 +217,8 @@ const Generator = (() => {
         keys: [pressKey, ...gateKeys], ok: used => used.has(pressKey) && gateKeys.some(k => used.has(k)), // a group is meaningful if it is pressed and at least one of its gates mattered
         alt: pre => gates.map(id => ({ pre: { ...pre, gateActive: { ...pre.gateActive, [id]: !pre.gateActive[id] } }, board, mark: `G${id}` })),
         strip: b => ({ ...b, gates: b.gates.filter(g => !gates.includes(g.id)), switches: b.switches.filter(s => groupKey(s) !== controls) }),
-        trim: used => b => { // a meaningful group loses its gates that nothing needed
-          const gone = gates.filter(id => !used.has(`G${id}`));
+        trim: (used, budget) => b => { // a meaningful group loses its gates that nothing needed, except a few: unneeded gates may stay as long as they are not the majority
+          const gone = shuffled(gates.filter(id => !used.has(`G${id}`))).filter(() => budget.left-- <= 0);
           return gone.length ? { ...b, gates: b.gates.filter(g => !gone.includes(g.id)), switches: b.switches.map(sw => groupKey(sw) === controls ? { ...sw, controls: sw.controls.filter(id => !gone.includes(id)) } : sw) } : b;
         },
       });
@@ -262,8 +262,11 @@ const Generator = (() => {
     return Object.values(kinds).some(ok => !ok);
   };
   const okOf = (el, used) => el.ok ? el.ok(used) : el.keys.every(k => used.has(k));
-  /** The board without the elements the route did not use (a gate group keeps only the gates that mattered). */
-  const prune = (board, elements, used) => elements.reduce((b, el) => okOf(el, used) ? (el.trim ? el.trim(used)(b) : b) : el.strip(b), board);
+  /** The board without the elements the route did not use (a gate group that is used keeps its needed gates and at most as many unneeded ones). */
+  const prune = (board, elements, used) => {
+    const budget = { left: [...used].filter(k => k[0] === 'G').length }; // unneeded gates that may stay: at most as many as the needed ones
+    return elements.reduce((b, el) => okOf(el, used) ? (el.trim ? el.trim(used, budget)(b) : b) : el.strip(b), board);
+  };
 
   // ---- Reverse walk ----
   const same = (a, b) => { const ka = Object.keys(a); return ka.length === Object.keys(b).length && ka.every(k => a[k] === b[k]); };
