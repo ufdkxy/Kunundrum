@@ -338,6 +338,7 @@ const Generator = (() => {
     const switchCells = new Set(board.switches.map(s => key(s.x, s.y)));
     let state = Core.createInitialState(board);
     const ids = state.balls.map(b => b.id), count = Object.fromEntries(ids.map(id => [id, 0])), route = [];
+    if (ids.some(id => !predecessors(state, board, floor, id, null, true).length)) return null; // a goal no forward move can dock on at the start: redraw the goals now instead of after a doomed walk
     const steps = 12 + rnd(9), perBall = 3; // 12-20 reverse steps, at least 3 per ball
     let last = null; // forbids the walk from simply undoing its previous step (same ball back to the cell it just came from)
     for (let k = 0; k < steps + 30; k++) {
@@ -347,28 +348,35 @@ const Generator = (() => {
       const order = shuffled(forced ? short : short.length && Math.random() < 0.5 ? short.concat(ids) : ids);
       // Candidate steps. A step must leave the ball on a cell that has predecessors itself (unless it is the last step), otherwise the walk
       // dead-ends early and the puzzle stays short. While elements are unused, the candidates of two balls compete, weighted towards steps
-      // that use a fresh element (counterfactual engine runs); otherwise the first ball that has a candidate moves.
-      const pool = [];
-      let balls = 0;
-      for (const id of order) {
-        const list = predecessors(state, board, floor, id, last);
-        if (!list.length) continue;
-        pool.push(...list);
-        if (!unused.length || ++balls >= 2) break;
-      }
+      // that use a fresh element (counterfactual engine runs); otherwise one ball at a time. If none of the candidates of the balls looked at
+      // passes the check, the next balls are tried: the walk is only stuck when no ball can step.
       let step = null;
-      const weights = pool.map(c => {
-        if (!unused.length) return 1;
-        c.uses = usedBy(c.pre, board, c.id, c.d, c.result, elements);
-        const fresh = [...c.uses].filter(u => !used.has(u)).length;
-        return 1 + 8 * fresh + (switchCells.has(key(c.from.x, c.from.y)) && unused.some(u => u[0] === 'P') ? 3 : 0);
-      });
-      for (let tries = 0; tries < 12 && pool.length; tries++) {
-        let r = Math.random() * weights.reduce((a, b) => a + b, 0), at = weights.findIndex(v => (r -= v) < 0);
-        if (at < 0) at = pool.length - 1;
-        const cand = pool[at]; pool.splice(at, 1); weights.splice(at, 1);
-        if (k < steps - 1 && !predecessors(cand.pre, board, floor, cand.id, { id: cand.id, x: cand.to.x, y: cand.to.y }, true).length) continue;
-        step = cand; break;
+      const tried = new Set();
+      while (!step) {
+        const pool = [];
+        let balls = 0;
+        for (const id of order) {
+          if (tried.has(id)) continue;
+          tried.add(id);
+          const list = predecessors(state, board, floor, id, last);
+          if (!list.length) continue;
+          pool.push(...list);
+          if (!unused.length || ++balls >= 2) break;
+        }
+        if (!pool.length) break;
+        const weights = pool.map(c => {
+          if (!unused.length) return 1;
+          c.uses = usedBy(c.pre, board, c.id, c.d, c.result, elements);
+          const fresh = [...c.uses].filter(u => !used.has(u)).length;
+          return 1 + 8 * fresh + (switchCells.has(key(c.from.x, c.from.y)) && unused.some(u => u[0] === 'P') ? 3 : 0);
+        });
+        for (let tries = 0; tries < 12 && pool.length; tries++) {
+          let r = Math.random() * weights.reduce((a, b) => a + b, 0), at = weights.findIndex(v => (r -= v) < 0);
+          if (at < 0) at = pool.length - 1;
+          const cand = pool[at]; pool.splice(at, 1); weights.splice(at, 1);
+          if (k < steps - 1 && !predecessors(cand.pre, board, floor, cand.id, { id: cand.id, x: cand.to.x, y: cand.to.y }, true).length) continue;
+          step = cand; break;
+        }
       }
       if (!step) break;
       if (!step.uses) step.uses = usedBy(step.pre, board, step.id, step.d, step.result, elements);
