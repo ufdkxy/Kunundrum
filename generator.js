@@ -1,13 +1,13 @@
 'use strict';
 // Random board generator: walls, balls, goals and (since 4.9.0) fixed arrows, teleports, tunnels and switch-controlled gates.
 // Rotating arrows, switchable teleports and hexes are not generated yet.
-// Strategy ("reverse construction"): build the walls, place the static elements and the goals on random floor cells, start from the solved
-// state (all balls docked) and walk BACKWARDS: each step picks a ball and a (start cell, direction) whose forward move, simulated with the
-// game engine itself (Core.applyMove), leads exactly to the current state (ball cell, docked flags, gates, teleports, switch indicators).
-// The balls' final cells are the starting position, the reversed walk is a valid (not necessarily shortest) route. No rule is re-implemented
-// here: every move is judged by engine.js. The walk prefers steps that use elements which no earlier step used (an element is "used" by a
-// move if the same move ends differently without it: a counterfactual engine run), and elements nothing uses are dropped.
+// Strategy ("forward construction"): build the walls, place the static elements, put the four balls on random cells and walk FORWARDS with random
+// legal moves, every one simulated by the game engine itself (Core.applyMove, so no rule is re-implemented here). Each ball docks where it stops after
+// a few moves: that cell becomes its goal (never one of its earlier stops, never a cell with an element). Docked balls stay and are stoppers for the
+// others; the walk prefers moves that end against another ball and moves that use an element no earlier move used (an element is "used" by a move
+// if the same move ends differently without it: a counterfactual engine run). Elements nothing uses are dropped. The walk itself is the route.
 // Generator.generate({width, height, solve, seconds, minMoves}) -> Promise<{board, route, moves, ...} | {failed} | null> (see generate()).   Requires engine.js (Core) and codec.js (Codec).
+// (Until 4.10.0 the walk ran backwards from a solved board; the forward walk is about twice as fast per candidate and gives longer optimal routes.)
 const Generator = (() => {
   const DIRS = ['u', 'd', 'l', 'r'], DX = { u: 0, d: 0, l: -1, r: 1 }, DY = { u: 1, d: -1, l: 0, r: 0 }, OPP = { u: 'd', d: 'u', l: 'r', r: 'l' };
   const COLORS = ['R', 'G', 'B', 'Y'];
@@ -107,6 +107,7 @@ const Generator = (() => {
 
   const wallList = walls => [...walls].map(k => { const [x, y] = k.split(',').map(Number); return { x, y }; });
   const BALLS = 4; // always 4 balls, all of different colors
+  const MOVES_PER_BALL = [4, 7], MIN_MOVES = 2, STOPPER_BIAS = 8; // moves a ball makes before it may dock; weight of a move that ends against another ball
 
   /** Static elements on distinct free floor cells (a profile that does not fit is cut down). Goals and balls come later on cells without elements. */
   function place(w, h, walls, floor, profile) {
@@ -226,7 +227,7 @@ const Generator = (() => {
     return list;
   }
 
-  const endOf = (result, id) => { const b = result.state.balls.find(o => o.id === id); return `${b.x},${b.y},${b.locked}`; };
+  const endOf = (result, id) => { const b = result.state.balls.find(o => o.id === id); return `${b.x},${b.y}`; }; // where the ball ended (not whether it docked: the goals of a variant board may differ)
 
   /** Keys of the elements the move (ball `id`, direction `d`, from state `pre`, giving `result`) uses: running the same move without the element ends elsewhere. */
   function usedBy(pre, board, id, d, result, elements) {
@@ -268,52 +269,7 @@ const Generator = (() => {
     return elements.reduce((b, el) => okOf(el, used) ? (el.trim ? el.trim(used, budget)(b) : b) : el.strip(b), board);
   };
 
-  // ---- Reverse walk ----
-  const same = (a, b) => { const ka = Object.keys(a); return ka.length === Object.keys(b).length && ka.every(k => a[k] === b[k]); };
-  function sameState(a, b) {
-    for (let i = 0; i < a.balls.length; i++) { const p = a.balls[i], q = b.balls[i]; if (p.x !== q.x || p.y !== q.y || p.locked !== q.locked) return false; }
-    return same(a.gateActive, b.gateActive) && same(a.teleportActive, b.teleportActive) && same(a.switchOn, b.switchOn);
-  }
-  /** The state before a move that ended on switch `sw`: everything the switch controls flipped back (the blocked-closing variant is not generated). */
-  function unpressed(state, sw, board) {
-    const gateActive = { ...state.gateActive }, teleportActive = { ...state.teleportActive }, switchOn = { ...state.switchOn };
-    for (const id of sw.controls) { if (id in gateActive) gateActive[id] = !gateActive[id]; if (id in teleportActive) teleportActive[id] = !teleportActive[id]; }
-    for (const twin of board.switches) if (groupKey(twin) === groupKey(sw)) switchOn[twin.id] = !state.switchOn[twin.id];
-    return { ...state, gateActive, teleportActive, switchOn };
-  }
-
-  // All (start cell, direction) pairs from which ball `id` makes one move that leads to `state`, judged by the engine. `last` = the previous
-  // reverse step {id, x, y}: forbids undoing it and two consecutive moves of one ball that one move could replace. `any`: stop at the first hit.
-  function predecessors(state, board, floor, id, last, any = false) {
-    const ball = state.balls.find(b => b.id === id), occupied = new Set(state.balls.filter(b => b.id !== id).map(b => key(b.x, b.y)));
-    const sw = board.switches.find(s => s.x === ball.x && s.y === ball.y), base = sw ? unpressed(state, sw, board) : state;
-    const gateCells = new Set(board.gates.filter(g => base.gateActive[g.id]).map(g => key(g.x, g.y)));
-    const straight = !board.arrows.length && !board.teleports.length && !(board.tunnels || []).length; // plain slides: the start lies on the ball's row or column
-    const candidates = [], tables = statics(board), gateSet = gateCells;
-    const open = (x, y, d) => { // can the first step of a move from (x, y) in direction d be taken at all? (cheap pre-filter; the engine decides everything else)
-      const hop = tables.tunnelHops.get(`${x},${y},${d}`), nx = hop ? hop.x : x + DX[d], ny = hop ? hop.y : y + DY[d], k = key(nx, ny);
-      return nx >= 1 && ny >= 1 && nx <= board.width && ny <= board.height && !tables.fixed.has(`${nx},${ny}`) && !gateSet.has(k) && !occupied.has(k);
-    };
-    for (const p of floor) {
-      if ((p.x === ball.x && p.y === ball.y) || occupied.has(key(p.x, p.y)) || gateCells.has(key(p.x, p.y))) continue;
-      if (straight && p.x !== ball.x && p.y !== ball.y) continue;
-      if (board.goals.some(g => g.color === ball.color && g.x === p.x && g.y === p.y)) continue; // would start docked
-      if (last && last.id === id && last.x === p.x && last.y === p.y) continue;
-      const pre = { ...base, balls: base.balls.map(b => b.id === id ? { ...b, x: p.x, y: p.y, locked: false } : b) };
-      const toward = p.x === ball.x ? (p.y < ball.y ? 'u' : 'd') : (p.x < ball.x ? 'r' : 'l');
-      for (const d of straight ? [toward] : DIRS) {
-        if (!straight && !open(p.x, p.y, d)) continue;
-        const r = move(pre, board, id, d);
-        if (r.kind !== 'ok' || !sameState(r.state, state)) continue;
-        if (last && last.id === id && DIRS.some(e => { const q = move(pre, board, id, e), b = q.kind === 'ok' && q.state.balls.find(x => x.id === id); return b && b.x === last.x && b.y === last.y; })) continue;
-        candidates.push({ id, pre, d, from: p, to: { x: ball.x, y: ball.y }, result: r });
-        if (any) return candidates;
-      }
-    }
-    return candidates;
-  }
-
-  // One wall layout, several tries at elements, goals and walks (most failures are goals nothing can stop on, which a new draw fixes cheaply).
+  // One wall layout, several tries at elements, starting cells and walks.
   function attempt(w, h, profile) {
     const walls = makeWalls(w, h), floor = floorCells(w, h, walls);
     if (floor.length < 3 * BALLS + 4 || !connected(floor, walls)) return null;
@@ -321,83 +277,82 @@ const Generator = (() => {
     return null;
   }
 
+  /**
+   * Forward construction. The balls start on random cells; the walk makes random forward moves (always legal, judged by the engine) and every ball docks
+   * where it stops after a few moves: that cell becomes its goal (never one of its earlier stops: the real game would have docked it there; never a cell
+   * with an element). A docked ball stays where it is and is a stopper for the others. Moves are weighted towards ending against another ball (counterfactual
+   * engine run without that ball) and towards using a not-yet-used element. The walk itself is the route.
+   */
   function walk(w, h, walls, floor, profile) {
     const n = BALLS, placed = place(w, h, walls, floor, profile);
-    // Goals: cells without an element; 85% of the boards demand a cell a ball can stop on by itself (a wall, the edge or a gate beside it, no tunnel opening on that side), because most draws of unreachable goals only waste walk attempts
-    const gateAt = new Set(placed.gates.map(g => key(g.x, g.y))), gaps = new Set((placed.tunnels || []).flatMap(t => [t.a, t.b].map(o => `${o.x},${o.y},${o.side}`)));
-    const stops = c => DIRS.some(d => !gaps.has(`${c.x},${c.y},${d}`) && (walls.has(key(c.x + DX[d], c.y + DY[d])) || gateAt.has(key(c.x + DX[d], c.y + DY[d])) || c.x + DX[d] < 1 || c.x + DX[d] > w || c.y + DY[d] < 1 || c.y + DY[d] > h));
-    let goalPool = floor.filter(c => !placed.taken.has(key(c.x, c.y)));
-    if (Math.random() < 0.85 && goalPool.filter(stops).length >= n) goalPool = goalPool.filter(stops);
-    const colors = shuffled(COLORS).slice(0, n), goalCells = shuffled(goalPool).slice(0, n);
-    if (goalCells.length < n) return null;
-    const goals = colors.map((color, i) => ({ color, ...goalCells[i] }));
+    const free = shuffled(floor.filter(c => !placed.taken.has(key(c.x, c.y))));
+    if (free.length < 2 * n) return null;
+    const colors = shuffled(COLORS).slice(0, n), starts = free.slice(0, n), dummy = free.slice(n, 2 * n); // dummy goals only make the board valid; the real goals appear as balls dock
     const features = { arrows: placed.arrows, gates: placed.gates, switches: placed.switches, teleports: placed.teleports, tunnels: placed.tunnels, hexes: [] };
-    // Solved state: every ball on the goal of its color (docked); gates start in a random state, the walk flips them with every switch it undoes.
-    const board = Core.validateBoard({ width: w, height: h, walls: wallList(walls), balls: goals.map(g => ({ ...g })), goals, ...features });
-    const elements = elementsOf(board), required = elements.flatMap(el => el.keys), used = new Set();
-    const switchCells = new Set(board.switches.map(s => key(s.x, s.y)));
-    let state = Core.createInitialState(board);
-    const ids = state.balls.map(b => b.id), count = Object.fromEntries(ids.map(id => [id, 0])), route = [];
-    if (ids.some(id => !predecessors(state, board, floor, id, null, true).length)) return null; // a goal no forward move can dock on at the start: redraw the goals now instead of after a doomed walk
-    const steps = 12 + rnd(9), perBall = 3; // 12-20 reverse steps, at least 3 per ball
-    let last = null; // forbids the walk from simply undoing its previous step (same ball back to the cell it just came from)
-    for (let k = 0; k < steps + 30; k++) {
-      const unused = required.filter(r => !used.has(r)), short = ids.filter(id => count[id] < perBall), deficit = short.reduce((a, id) => a + perBall - count[id], 0);
-      if (k >= steps && !short.length && !unused.length) break;
-      const forced = short.length && steps - k <= deficit; // the remaining steps are all needed for balls below their minimum
-      const order = shuffled(forced ? short : short.length && Math.random() < 0.5 ? short.concat(ids) : ids);
-      // Candidate steps. A step must leave the ball on a cell that has predecessors itself (unless it is the last step), otherwise the walk
-      // dead-ends early and the puzzle stays short. While elements are unused, the candidates of two balls compete, weighted towards steps
-      // that use a fresh element (counterfactual engine runs); otherwise one ball at a time. If none of the candidates of the balls looked at
-      // passes the check, the next balls are tried: the walk is only stuck when no ball can step.
-      let step = null;
-      const tried = new Set();
-      while (!step) {
-        const pool = [];
-        let balls = 0;
-        for (const id of order) {
-          if (tried.has(id)) continue;
-          tried.add(id);
-          const list = predecessors(state, board, floor, id, last);
-          if (!list.length) continue;
-          pool.push(...list);
-          if (!unused.length || ++balls >= 2) break;
-        }
-        if (!pool.length) break;
-        const weights = pool.map(c => {
-          if (!unused.length) return 1;
-          c.uses = usedBy(c.pre, board, c.id, c.d, c.result, elements);
-          const fresh = [...c.uses].filter(u => !used.has(u)).length;
-          return 1 + 8 * fresh + (switchCells.has(key(c.from.x, c.from.y)) && unused.some(u => u[0] === 'P') ? 3 : 0);
-        });
-        for (let tries = 0; tries < 12 && pool.length; tries++) {
-          let r = Math.random() * weights.reduce((a, b) => a + b, 0), at = weights.findIndex(v => (r -= v) < 0);
-          if (at < 0) at = pool.length - 1;
-          const cand = pool[at]; pool.splice(at, 1); weights.splice(at, 1);
-          if (k < steps - 1 && !predecessors(cand.pre, board, floor, cand.id, { id: cand.id, x: cand.to.x, y: cand.to.y }, true).length) continue;
-          step = cand; break;
+    const valid = Core.validateBoard({ width: w, height: h, walls: wallList(walls), balls: colors.map((color, i) => ({ color, ...starts[i] })), goals: colors.map((color, i) => ({ color, ...dummy[i] })), ...features });
+    const elements = elementsOf(valid), required = elements.flatMap(el => el.keys), used = new Set();
+    const switchCells = new Set(valid.switches.map(sw => key(sw.x, sw.y))), openings = new Set((placed.tunnels || []).flatMap(t => [t.a, t.b].map(o => key(o.x, o.y))));
+    let board = { ...valid, goals: [] }, state = Core.createInitialState(valid);
+    const ids = state.balls.map(b => b.id), stops = Object.fromEntries(state.balls.map(b => [b.id, new Set([key(b.x, b.y)])]));
+    const made = Object.fromEntries(ids.map(id => [id, 0])), quota = Object.fromEntries(ids.map(id => [id, MOVES_PER_BALL[0] + rnd(MOVES_PER_BALL[1] - MOVES_PER_BALL[0] + 1)]));
+    const goals = [], route = [], cap = 70;
+    const clean = b => !placed.taken.has(key(b.x, b.y)) && !openings.has(key(b.x, b.y)); // goals never sit on cells with elements
+    const dock = b => { // the cell where ball b stands becomes its goal
+      goals.push({ color: b.color, x: b.x, y: b.y }); board = { ...board, goals: goals.slice() };
+      state = { ...state, balls: state.balls.map(o => o.id === b.id ? { ...o, locked: true } : o) };
+    };
+    for (let k = 0; k < cap && goals.length < n; k++) {
+      const cands = [];
+      for (const ball of state.balls) {
+        if (ball.locked) continue;
+        for (const d of DIRS) {
+          const r = move(state, board, ball.id, d);
+          if (r.kind !== 'ok') continue;
+          const e = r.state.balls.find(b => b.id === ball.id);
+          if (stops[ball.id].has(key(e.x, e.y))) continue; // a ball never stops twice on one cell (no loops, and no early docking on its goal)
+          cands.push({ id: ball.id, d, result: r, end: e });
         }
       }
-      if (!step) break;
-      if (!step.uses) step.uses = usedBy(step.pre, board, step.id, step.d, step.result, elements);
-      for (const u of step.uses) used.add(u);
-      state = step.pre; count[step.id]++; last = { id: step.id, x: step.to.x, y: step.to.y };
-      route.unshift({ id: step.id, d: step.d });
+      if (!cands.length) { // no ball can make a move to a new cell: the balls on cells without an element dock where they stand, any other ball ends the walk
+        for (const b of state.balls.filter(o => !o.locked)) { if (!clean(b) || made[b.id] < MIN_MOVES) return null; dock(b); }
+        break;
+      }
+      const unused = required.filter(r => !used.has(r));
+      const weights = cands.map(c => {
+        let stoppers = 0;
+        for (const o of state.balls) if (o.id !== c.id) { // would the move end elsewhere without ball o?
+          const alone = move({ ...state, balls: state.balls.filter(b => b.id !== o.id) }, board, c.id, c.d);
+          if (alone.kind !== 'ok' || endOf(alone, c.id) !== `${c.end.x},${c.end.y}`) stoppers++;
+        }
+        c.stoppers = stoppers;
+        c.uses = unused.length ? usedBy(state, board, c.id, c.d, c.result, elements) : new Set();
+        const fresh = [...c.uses].filter(u => !used.has(u)).length;
+        return 1 + STOPPER_BIAS * stoppers + 8 * fresh + (switchCells.has(key(c.end.x, c.end.y)) && unused.some(u => u[0] === 'P') ? 3 : 0);
+      });
+      let r = Math.random() * weights.reduce((a, b) => a + b, 0), at = weights.findIndex(v => (r -= v) < 0);
+      const step = cands[at < 0 ? cands.length - 1 : at];
+      for (const u of step.uses) used.add(u); // (only computed while something is unused; afterwards there is nothing left to learn)
+      state = step.result.state; route.push({ id: step.id, d: step.d });
+      stops[step.id].add(key(step.end.x, step.end.y)); made[step.id]++;
+      // Docking: a ball that has made its quota of moves and stands on a cell without an element docks (docking later is the same as docking on arrival: it
+      // has not moved since); the last ball waits until every element has been used (or the cap is near).
+      for (const b of state.balls.filter(o => !o.locked)) {
+        if (made[b.id] >= quota[b.id] && clean(b) && (n - goals.length > 1 || !required.some(r => !used.has(r)) || k >= cap - 15)) dock(b);
+      }
     }
-    if (ids.some(id => count[id] < perBall) || route.length < steps) return null; // dead-ended walks are discarded: the target length is the point
+    if (goals.length < n) return null;
     if (lostKind(elements, used)) return null;
-    // Self-check: the reversed walk must solve the board from the starting position. Elements no step used are dropped first.
-    const start = state.balls.map(b => ({ color: b.color, x: b.x, y: b.y }));
-    const wallColor = [undefined, 'R', 'G'][Math.floor(Math.random() * 3)]; // cosmetic: blue (absent), red or green walls
-    let draft = { id: 'generated', title: 'Random', ...(wallColor ? { wallColor } : {}), width: w, height: h, walls: wallList(walls), balls: start, goals, arrows: board.arrows.map(a => ({ ...a })), gates: board.gates.map(g => ({ id: g.id, x: g.x, y: g.y, active: state.gateActive[g.id] })), switches: board.switches.map(s => ({ id: s.id, x: s.x, y: s.y, controls: s.controls.slice() })), teleports: board.teleports.map(t => ({ id: t.id, color: t.color, x: t.x, y: t.y, active: state.teleportActive[t.id] })), tunnels: (board.tunnels || []).map(t => ({ a: { ...t.a }, b: { ...t.b } })), hexes: [] };
+    const start = valid.balls.map(b => ({ color: b.color, x: b.x, y: b.y }));
+    const wallColor = [undefined, 'R', 'G'][Math.floor(Math.random() * 3)];
+    let draft = { id: 'generated', title: 'Random', ...(wallColor ? { wallColor } : {}), width: w, height: h, walls: wallList(walls), balls: start, goals, arrows: valid.arrows.map(a => ({ ...a })), gates: valid.gates.map(g => ({ id: g.id, x: g.x, y: g.y, active: g.active })), switches: valid.switches.map(sw => ({ id: sw.id, x: sw.x, y: sw.y, controls: sw.controls.slice() })), teleports: valid.teleports.map(t => ({ id: t.id, color: t.color, x: t.x, y: t.y, active: t.active })), tunnels: (valid.tunnels || []).map(t => ({ a: { ...t.a }, b: { ...t.b } })), hexes: [] };
     draft = prune(draft, elements, used);
-    let valid;
-    try { valid = Core.validateBoard(draft); } catch { return null; }
-    let replay = Core.createInitialState(valid);
+    let final;
+    try { final = Core.validateBoard(draft); } catch { return null; }
+    let replay = Core.createInitialState(final);
     if (replay.balls.some(b => b.locked)) return null;
     const records = [];
     for (const m of route) {
-      const r = Core.applyMove(replay, valid, m.id, m.d);
+      const r = Core.applyMove(replay, final, m.id, m.d);
       if (r.kind !== 'ok') return null;
       replay = r.state; records.push(r.record);
     }
@@ -488,6 +443,6 @@ const Generator = (() => {
     return { failed: true, tried, solverError: solved === 0 ? solverError : null };
   }
 
-  return { generate, candidate, kindsOf, predecessors, floorCells, randomSize };
+  return { generate, candidate, kindsOf, randomSize, routeUsage, elementsOf };
 })();
 if (typeof module !== 'undefined') module.exports = Generator;
