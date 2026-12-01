@@ -478,6 +478,7 @@ body.edit-mode #board-stage.editor-grabbing .editor-floating-tile{cursor:grabbin
 #music-icon svg { display:block; width:13px; height:13px; }
 @media (max-width: 640px) { #music-icon svg { width:14px; height:14px; } }
 .next-puzzle { margin-left:8px; padding:2px 8px; border:1px solid #4c806d; border-radius:5px; background:#203d36; color:#98e8c7; font:inherit; font-weight:600; cursor:pointer; }
+.next-puzzle .chev { display:inline-block; font-size:1.8em; line-height:0; vertical-align:-.1em; }
 .next-puzzle:hover { background:#2a5246; color:#e8fbff; }
 #music-audio { display:none; }
 #board-hint:empty { display:none; }

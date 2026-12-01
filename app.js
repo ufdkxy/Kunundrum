@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.11.1'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.11.2'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -489,7 +489,7 @@ function renderMeta() {
   const best=finished?bestKnownScore(board):null;
   const hasNext=finished&&!!nextLevel();
   const hasRandom=finished&&!currentPresetId&&!!board.solution; // a generated board (the only non-catalog board that carries a route)
-  completed.innerHTML=finished?`${best===null?'Complete':starsHtml(starCount(state().score,best))}${hasNext?'<button class="next-puzzle" id="next-puzzle" type="button" title="Go to the next puzzle (N)">Next puzzle ›</button>':''}${hasRandom?`<button class="next-puzzle" id="new-random" type="button" title="Generate a new random board (N)"${generatingRandom?' disabled':''}>${generatingRandom?'Generating...':'New random'}</button>`:''}`:'';
+  completed.innerHTML=finished?`${best===null?'Complete':starsHtml(starCount(state().score,best))}${hasNext?'<button class="next-puzzle" id="next-puzzle" type="button" title="Go to the next puzzle (N)">Next puzzle <span class="chev">›</span></button>':''}${hasRandom?`<button class="next-puzzle" id="new-random" type="button" title="Generate a new random board (N)"${generatingRandom?' disabled':''}>${generatingRandom?'Generating...':'New random <span class="chev">›</span>'}</button>`:''}`:'';
   completed.className=`completion-inline${isComplete(state())?' done':''}`;
 }
 // Bottom-bar hint. "Moving..." is shown only while autoplay is running (isPlaying), never for a
