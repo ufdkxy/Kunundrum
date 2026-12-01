@@ -368,6 +368,11 @@ const Generator = (() => {
 
   // The walk's own route is only one valid route. With a solver the board is kept only if the solver proves a route optimal and that route
   // is at least `minMoves` long; the proven route is what the board carries.
+  /** The board with canonical ids (G1.., S1.., T1.. in cell order, as a K4 round trip gives them): placement order and pruning leave shuffled ids and gaps. */
+  const canonical = board => {
+    const { id, title, wallColor } = board, again = Codec.decodeBoard(Codec.encodeBoard(Core.validateBoard(board)));
+    return { ...again, id, title, ...(wallColor ? { wallColor } : {}) };
+  };
   const pause = () => new Promise(resolve => setTimeout(resolve, 0)); // lets the page repaint ("Generating...") between heavy steps
 
   function replays(board, route) {
@@ -412,7 +417,7 @@ const Generator = (() => {
     if (width == null || height == null) ({ width, height } = randomSize()); // one size per call, drawn like the catalog's (area 48-100, height >= 6)
     if (width < 3 || height < 3) return null;
     await pause();
-    if (!solve) return candidate(width, height);
+    if (!solve) { const c = candidate(width, height); return c && { ...c, board: canonical(c.board) }; }
     const deadline = now() + seconds * 1000;
     let best = null, tried = 0, solverError = null, solved = 0;
     const run = async board => {
@@ -440,7 +445,7 @@ const Generator = (() => {
       } catch (e) { solverError = e; await pause(); continue; }
       solverError = null;
       if (r) {
-        if (!best || r.moves > best.moves) best = { board: { ...board, solution: r.solution }, route: r.solution, moves: r.moves, tried };
+        if (!best || r.moves > best.moves) best = { board: { ...canonical(board), solution: r.solution }, route: r.solution, moves: r.moves, tried };
         if (r.moves >= minMoves) return { ...best, tried };
       }
       await pause();
