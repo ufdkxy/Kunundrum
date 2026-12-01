@@ -2,12 +2,16 @@
 // Random board generator: walls, balls, goals and (since 4.9.0) fixed arrows, teleports, tunnels and switch-controlled gates.
 // Rotating arrows, switchable teleports and hexes are not generated yet.
 // Strategy ("forward construction"): build the walls, place the static elements, put the four balls on random cells and walk FORWARDS with random
-// legal moves, every one simulated by the game engine itself (Core.applyMove, so no rule is re-implemented here). Each ball docks where it stops after
-// a few moves: that cell becomes its goal (never one of its earlier stops, never a cell with an element). Docked balls stay and are stoppers for the
-// others; the walk prefers moves that end against another ball and moves that use an element no earlier move used (an element is "used" by a move
-// if the same move ends differently without it: a counterfactual engine run). Elements nothing uses are dropped. The walk itself is the route.
+// legal moves, every one simulated by the game engine itself (Core.applyMove, so no rule is re-implemented here). All balls dock at the end: the walk
+// stops once a shared move quota is met, every ball has moved at least twice, every element has been used and every ball stands on a cell without an
+// element; those cells become the goals (a ball never stops twice on one cell, so a goal is never one of its earlier stops). No ball is docked before
+// the end, so balls can step aside and come back to serve as stoppers for each other. The walk prefers moves that end against another ball and moves
+// that use an element no earlier move used (an element is "used" by a move if the same move ends differently without it: a counterfactual engine run).
+// Once the quota is met a closing phase steers balls that are not on a possible goal towards one and leaves the others alone; if the walk gets no
+// further it falls back to the last position where every ball was on a possible goal. Elements nothing uses are dropped. The walk itself is the route.
 // Generator.generate({width, height, solve, seconds, minMoves}) -> Promise<{board, route, moves, ...} | {failed} | null> (see generate()).   Requires engine.js (Core) and codec.js (Codec).
-// (Until 4.10.0 the walk ran backwards from a solved board; the forward walk is about twice as fast per candidate and gives longer optimal routes.)
+// (Until 4.10.0 the walk ran backwards from a solved board; the forward walk is about twice as fast per candidate and gives longer optimal routes.
+// 4.10.0 docked each ball as soon as it had made its own quota of moves, which often left one ball alone among three frozen ones; since 4.11.0 all balls dock at the end.)
 const Generator = (() => {
   const DIRS = ['u', 'd', 'l', 'r'], DX = { u: 0, d: 0, l: -1, r: 1 }, DY = { u: 1, d: -1, l: 0, r: 0 }, OPP = { u: 'd', d: 'u', l: 'r', r: 'l' };
   const COLORS = ['R', 'G', 'B', 'Y'];
@@ -107,7 +111,7 @@ const Generator = (() => {
 
   const wallList = walls => [...walls].map(k => { const [x, y] = k.split(',').map(Number); return { x, y }; });
   const BALLS = 4; // always 4 balls, all of different colors
-  const MOVES_PER_BALL = [4, 7], MIN_MOVES = 2, STOPPER_BIAS = 8; // moves a ball makes before it may dock; weight of a move that ends against another ball
+  const MOVES_PER_BALL = [4, 7], MIN_MOVES = 2, STOPPER_BIAS = 8; // the shared move quota is one draw from this range per ball; moves every ball makes at least; weight of a move that ends against another ball
 
   /** Static elements on distinct free floor cells (a profile that does not fit is cut down). Goals and balls come later on cells without elements. */
   function place(w, h, walls, floor, profile) {
@@ -278,10 +282,12 @@ const Generator = (() => {
   }
 
   /**
-   * Forward construction. The balls start on random cells; the walk makes random forward moves (always legal, judged by the engine) and every ball docks
-   * where it stops after a few moves: that cell becomes its goal (never one of its earlier stops: the real game would have docked it there; never a cell
-   * with an element). A docked ball stays where it is and is a stopper for the others. Moves are weighted towards ending against another ball (counterfactual
-   * engine run without that ball) and towards using a not-yet-used element. The walk itself is the route.
+   * Forward construction. The balls start on random cells; the walk makes random forward moves (always legal, judged by the engine) and ends, once a shared
+   * move quota is met, when every ball stands on a cell without an element and every element has been used (every ball has made at least MIN_MOVES moves).
+   * Those cells become the goals: all balls dock at the end, and a ball never stops twice on one cell, so no goal is an earlier stop of its ball. Moves are
+   * weighted towards ending against another ball (counterfactual engine run without that ball) and towards using a not-yet-used element; after the quota a
+   * closing phase steers balls that are not on a possible goal towards one. If the walk gets stuck or hits the cap it falls back to the last position where
+   * every ball was on a possible goal. The walk itself is the route.
    */
   function walk(w, h, walls, floor, profile) {
     const n = BALLS, placed = place(w, h, walls, floor, profile);
@@ -294,29 +300,31 @@ const Generator = (() => {
     const switchCells = new Set(valid.switches.map(sw => key(sw.x, sw.y))), openings = new Set((placed.tunnels || []).flatMap(t => [t.a, t.b].map(o => key(o.x, o.y))));
     let board = { ...valid, goals: [] }, state = Core.createInitialState(valid);
     const ids = state.balls.map(b => b.id), stops = Object.fromEntries(state.balls.map(b => [b.id, new Set([key(b.x, b.y)])]));
-    const made = Object.fromEntries(ids.map(id => [id, 0])), quota = Object.fromEntries(ids.map(id => [id, MOVES_PER_BALL[0] + rnd(MOVES_PER_BALL[1] - MOVES_PER_BALL[0] + 1)]));
-    const goals = [], route = [], cap = 70;
-    const clean = b => !placed.taken.has(key(b.x, b.y)) && !openings.has(key(b.x, b.y)); // goals never sit on cells with elements
-    const dock = b => { // the cell where ball b stands becomes its goal
-      goals.push({ color: b.color, x: b.x, y: b.y }); board = { ...board, goals: goals.slice() };
-      state = { ...state, balls: state.balls.map(o => o.id === b.id ? { ...o, locked: true } : o) };
-    };
-    for (let k = 0; k < cap && goals.length < n; k++) {
-      const cands = [];
+    const made = Object.fromEntries(ids.map(id => [id, 0])), route = [], cap = 70;
+    let total = 0; // one move quota shared by all balls (the sum of one draw per ball)
+    for (let i = 0; i < n; i++) total += MOVES_PER_BALL[0] + rnd(MOVES_PER_BALL[1] - MOVES_PER_BALL[0] + 1);
+    // Goals never sit on cells with elements. A ball never stops twice on one cell, so a clean cell is also one the ball has not stopped on before (the real game would have docked it there).
+    const clean = b => !placed.taken.has(key(b.x, b.y)) && !openings.has(key(b.x, b.y));
+    const quotaMet = () => route.length >= total && state.balls.every(b => made[b.id] >= MIN_MOVES);
+    let snap = null, finished = false; // snap: the last position that could be the final one (the fallback when the walk gets no further)
+    for (let k = 0; k < cap; k++) {
+      if (quotaMet() && state.balls.every(clean)) { // every ball stands on a possible goal
+        snap = { len: route.length, state, used: new Set(used) };
+        if (!required.some(r => !used.has(r)) || k >= cap - 15) { finished = true; break; } // otherwise keep walking until every element has been used (or the cap is near)
+      }
+      let cands = [];
       for (const ball of state.balls) {
-        if (ball.locked) continue;
         for (const d of DIRS) {
           const r = move(state, board, ball.id, d);
           if (r.kind !== 'ok') continue;
           const e = r.state.balls.find(b => b.id === ball.id);
-          if (stops[ball.id].has(key(e.x, e.y))) continue; // a ball never stops twice on one cell (no loops, and no early docking on its goal)
+          if (stops[ball.id].has(key(e.x, e.y))) continue; // a ball never stops twice on one cell
           cands.push({ id: ball.id, d, result: r, end: e });
         }
       }
-      if (!cands.length) { // no ball can make a move to a new cell: the balls on cells without an element dock where they stand, any other ball ends the walk
-        for (const b of state.balls.filter(o => !o.locked)) { if (!clean(b) || made[b.id] < MIN_MOVES) return null; dock(b); }
-        break;
-      }
+      if (!cands.length) break;
+      const young = cands.filter(c => made[c.id] < MIN_MOVES); // every ball makes at least MIN_MOVES moves before the others carry on
+      if (young.length) cands = young;
       const unused = required.filter(r => !used.has(r));
       const weights = cands.map(c => {
         let stoppers = 0;
@@ -329,18 +337,16 @@ const Generator = (() => {
         const fresh = [...c.uses].filter(u => !used.has(u)).length;
         return 1 + STOPPER_BIAS * stoppers + 8 * fresh + (switchCells.has(key(c.end.x, c.end.y)) && unused.some(u => u[0] === 'P') ? 3 : 0);
       });
+      if (quotaMet()) cands.forEach((c, i) => { weights[i] *= clean(state.balls.find(o => o.id === c.id)) ? 0.2 : clean(c.end) ? 10 : 1; }); // closing phase: leave balls on possible goals alone, steer the others onto one
       let r = Math.random() * weights.reduce((a, b) => a + b, 0), at = weights.findIndex(v => (r -= v) < 0);
       const step = cands[at < 0 ? cands.length - 1 : at];
       for (const u of step.uses) used.add(u); // (only computed while something is unused; afterwards there is nothing left to learn)
       state = step.result.state; route.push({ id: step.id, d: step.d });
       stops[step.id].add(key(step.end.x, step.end.y)); made[step.id]++;
-      // Docking: a ball that has made its quota of moves and stands on a cell without an element docks (docking later is the same as docking on arrival: it
-      // has not moved since); the last ball waits until every element has been used (or the cap is near).
-      for (const b of state.balls.filter(o => !o.locked)) {
-        if (made[b.id] >= quota[b.id] && clean(b) && (n - goals.length > 1 || !required.some(r => !used.has(r)) || k >= cap - 15)) dock(b);
-      }
     }
-    if (goals.length < n) return null;
+    if (!finished && snap) { route.length = snap.len; state = snap.state; used.clear(); for (const u of snap.used) used.add(u); finished = true; } // fall back to the last viable final position
+    if (!finished) return null;
+    const goals = state.balls.map(b => ({ color: b.color, x: b.x, y: b.y })); // every ball docks where it ends
     if (lostKind(elements, used)) return null;
     const start = valid.balls.map(b => ({ color: b.color, x: b.x, y: b.y }));
     const wallColor = [undefined, 'R', 'G'][Math.floor(Math.random() * 3)];
