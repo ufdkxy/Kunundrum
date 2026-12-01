@@ -12,15 +12,15 @@
 - **Web app is essentially done.** All game mechanics are implemented (RULES.md), including teleport endpoints, tunnels, rotating arrows and wall colors. Only bug fixes are expected.
 - **Solver:** exact forward and bidirectional search, beam search, `--max-depth` / `--max-score` certificates, tunnels and rotating arrows, multi-threaded forward and bidirectional search (v0.19), `--split-depth` (v0.24) and `--disk-dir` (v0.25, forward layers on disk) for bidirectional searches beyond RAM; in the browser through the WASM bundle (`kunsolve-bundle.js`, built from v0.23: **rebuild pending and now required**: it still has the predecessor bug fixed in v0.24 (SOLVER-024) and writes solutions with the old fixed ball ids, which the app (4.8.0) no longer reads; rebuild it from v0.26 before using the Solver dialog). The remaining ideas are a local optimizer and a better disk search (section 4).
 
-## 2. Catalog statistics (embedded solutions, 2026-11-26, after 9.9 was lowered from 42 to 38)
+## 2. Catalog statistics (embedded solutions, 2026-12-01)
 
 | | Total | Average | Median | Min | Max |
 | --- | --- | --- | --- | --- | --- |
-| Moves | 4,962 | 16.54 | 15 | 1 | 107 |
-| Score | 4,797 | 15.99 | 15 | −2 | 107 |
+| Moves | 4,961 | 16.54 | 15 | 1 | 106 |
+| Score | 4,796 | 15.99 | 15 | −2 | 106 |
 
 - 16 levels have score ≠ moves because of hexagons (total saving 165): 1.7, 1.8, 2.2, 4.9, 5.4, 5.7, 5.8, 7.2, 7.3, 7.8, 8.4, 8.5, 9.8, 12.5, 25.8, 27.9. Lowest scores: 27.9 (−2), 9.8 (0), 1.1 and 7.3 (1).
-- Highest scores: 10.10 (107), 15.4 (53), 6.9, 9.9 and 16.5 (38). Chapter 10 is the hardest (average score 34.7), then chapter 15 (27.4); chapter 1 is the easiest (5.9).
+- Highest scores: 10.10 (106), 15.4 (53), 6.9, 9.9 and 16.5 (38). Chapter 10 is the hardest (average score 34.6), then chapter 15 (27.4); chapter 1 is the easiest (5.9).
 
 ## 3. Optimality of the embedded solutions
 
@@ -28,7 +28,7 @@
 
 | Level | Moves | Score | Known lower bound / notes |
 | --- | --- | --- | --- |
-| 10.10 | 107 | 107 | earlier computations proved ≥ 64; game's own best shown 108; route lowered 113 → 107 by a windowed optimizer (route windows with ≤ 5 free balls) outside the repo |
+| 10.10 | 106 | 106 | proved ≥ 68 (raised from 64, 2026-12-01); game's own best shown 108; route lowered 113 → 107 by a windowed optimizer (route windows with ≤ 5 free balls) outside the repo, then to 106 (2026-12-01) |
 
 **What closed 7.3 and 30.4:** `--max-score N` (N = best known score − 1) with forward BFS prunes hexagon boards drastically; 30.4 certifies score ≥ 27 in 59 s (9.6M states, 248 MB). Use it first on any hexagon board before trying other ideas.
 
