@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.11.7'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.11.8'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -34,7 +34,7 @@ const ICON_PATHS = {
   'help': '<circle cx="12" cy="12" r="9"/><path d="M9.2 9a3 3 0 0 1 5.6 1.2c0 1.7-2.8 1.8-2.8 3.6M12 17h.01"/>',
   'import': '<path d="M12 3v12m-5-5 5 5 5-5M4 20h16"/>',
   'braces': '<path d="M8 3H6v6l-3 3 3 3v6h2m8-18h2v6l3 3-3 3v6h-2"/>',
-  'dice': '<path d="M12 2.8 20.2 7.5v9L12 21.2l-8.2-4.7v-9Z"/><path d="m3.8 7.5 8.2 4.7 8.2-4.7M12 12.2v9"/><path d="M12 7.5h.01M6.3 11.9h.01M9.6 16.9h.01M13.4 13h.01M16.1 14.4h.01M18.8 15.7h.01" stroke-width="2.1"/>',
+  'shuffle': '<path d="M2 18h1.4c1.3 0 2.5-.6 3.3-1.7l6.1-8.6c.7-1.1 2-1.7 3.3-1.7H22m-4-4 4 4-4 4M2 6h1.9c1.5 0 2.9.9 3.6 2.2M22 18h-5.9c-1.3 0-2.6-.7-3.3-1.8l-.5-.8M18 14l4 4-4 4"/>',
   'hash': '<path d="M5 9h14M5 15h14M10 4 8 20m8-16-2 16"/>',
   'grid': '<rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18m6-18v18"/>',
   'route': '<circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><path d="M7 6h9a4 4 0 0 1 0 8H8a2 2 0 0 0 0 4h9"/>',
