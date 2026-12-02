@@ -319,7 +319,7 @@ function setMode(active){
   host().stop();
   E.draft=clone(host().getBoard());E.openSig=signature();E.history=[];E.future=[];E.selected=null;E.tool='select';E.dirty=false;
   // The screenshot review stays across Play/Edit toggles; only a new import (setReview) or a new/blank board replaces it.
-  E.active=true;$('editor-export-code').hidden=true;setStatus('');refresh();renderDraft();
+  E.active=true;setStatus('');refresh();renderDraft();
  }else{
   try{
    // The editor opens on the position at the replay cursor. The current run (board + route) survives editing until the draft
@@ -337,7 +337,7 @@ function openDraft(draft,problems=[],fromScreenshot=false){
  // Open a board that failed validation for repair; Play stays gated by validateBoard in setMode(false).
  host().stop();
  E.draft=clone(draft);E.openSig=null;E.history=[];E.future=[];E.selected=null;E.tool='select';E.dirty=true;
- E.active=true;$('editor-export-code').hidden=true;if(!fromScreenshot)setReview(null,false);refresh();
+ E.active=true;if(!fromScreenshot)setReview(null,false);refresh();
  try{renderDraft();}catch(err){setStatus(`Opened for repair, but the board cannot be drawn: ${err.message}`,true);return;}
  setStatus(problems.length?`This board is not playable yet — fix it, then press Play. ${problems.join(' ')}`:'',problems.length>0);
 }
@@ -452,8 +452,8 @@ async function generateResult(){ // shared with the New random button in the bot
 }
 async function generateBoard(){
  if(generating)return;
- const link=$('editor-generate'),label=link.textContent,old=E.draft,before=snapshot();
- generating=true;link.disabled=true;link.textContent='Generating...';setStatus('');
+ const link=$('editor-generate'),old=E.draft,before=snapshot();
+ generating=true;link.disabled=true;setStatus('Generating a random board...');
  try{
   const result=await generateResult();
   if(!result){setStatus('No random board could be generated.',true);return;}
@@ -462,14 +462,13 @@ async function generateBoard(){
   const prev=snapshot();setReview(null,false);E.draft=result.board;E.openSig=null;E.selected=null;remember(prev);refresh();renderDraft();
   setStatus(`Random ${result.board.width} x ${result.board.height} board generated, optimal route ${result.moves} moves`+(result.short?' (below the target length of 12; the 30 s limit ran out).':'.'));
  }catch(e){setStatus('Generating failed: '+e.message,true);}
- finally{generating=false;link.disabled=false;link.textContent=label;}
+ finally{generating=false;link.disabled=false;}
 }
 function ensureEditing(){if(!E.active)setMode(true);}
 const panel=document.getElementById('editor-panel');
 $('edit-mode-button').addEventListener('click',()=>setMode(!E.active));
 $('editor-new').addEventListener('click',()=>{ensureEditing();newBoard();});
 $('editor-generate').addEventListener('click',()=>{ensureEditing();generateBoard();});
-$('editor-save').addEventListener('click',()=>{try{const valid=Core.validateBoard(E.draft);const code=Codec.encodeBoard(valid);const output=$('editor-export-code');output.value=code;output.hidden=false;output.focus();output.select();if(navigator.clipboard?.writeText){navigator.clipboard.writeText(code).then(()=>setStatus('K4 code copied.')).catch(()=>setStatus('Select and copy the K4 code shown below.'));}else setStatus('Select and copy the K4 code shown below.');}catch(err){setStatus(err.message,true);}});
 $('editor-undo').addEventListener('click',()=>editorUndo());$('editor-redo').addEventListener('click',()=>editorUndo(true));
 $('editor-resize').addEventListener('click',updateDimensions);
 $('editor-title').addEventListener('change',event=>{const prev=snapshot();E.draft.title=clean(event.target.value)||'Custom';E.draft.id=E.draft.title.toLowerCase().replace(/[^a-z0-9_.-]/g,'-').replace(/^-+/,'').slice(0,80)||'custom';remember(prev);renderDraft();refresh();});
@@ -547,7 +546,7 @@ document.addEventListener('keydown',event=>{
  if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='z'){event.preventDefault();event.stopImmediatePropagation();editorUndo(event.shiftKey);return;}
 },true);
 $('editor-review-thumb').addEventListener('click',()=>host().showReview());
-$('editor-json-toggle').addEventListener('click',()=>{const box=$('editor-json-box'),open=box.hidden;box.hidden=!open;$('editor-json-toggle').setAttribute('aria-expanded',String(open));$('editor-json-toggle').textContent=open?'Hide JSON':'Edit JSON';if(open&&E.draft)$('editor-json').value=JSON.stringify(E.draft,null,2);});
+$('editor-json-toggle').addEventListener('click',()=>{const box=$('editor-json-box'),open=box.hidden;box.hidden=!open;$('editor-json-toggle').setAttribute('aria-expanded',String(open));$('editor-json-toggle').title=open?'Hide JSON':'Edit JSON';$('editor-json-toggle').classList.toggle('active',open);if(open&&E.draft)$('editor-json').value=JSON.stringify(E.draft,null,2);});
 $('editor-json-apply').addEventListener('click',()=>{
  try{
   const notes=[],valid=Core.validateBoard(JSON.parse($('editor-json').value),undefined,notes);

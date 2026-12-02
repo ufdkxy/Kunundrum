@@ -540,7 +540,8 @@ body.edit-mode .selected-info { display:none; }
 .editor-review-thumb[hidden],#editor-json-box[hidden]{display:none}
 .editor-review-thumb canvas{display:block;max-width:100%;height:auto;border-radius:4px}
 .editor-review-thumb:hover{border-color:#48d7fa}
-.editor-json-row{display:flex;gap:14px}
+.editor-action-row button [data-icon] svg{width:17px;height:17px}
+.editor-action-row button.active{border-color:#5a7380;background:#223440}
 #editor-json-box{display:grid;gap:6px}
 .editor-json{min-height:140px;max-height:260px;word-break:normal;white-space:pre}
 
