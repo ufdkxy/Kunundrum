@@ -30,6 +30,8 @@ Existing JSON / K4 --> Codec.decodeBoard ----------+--> Core.validateBoard
                                                   Codec.decodeBoard + Core.applyMove
 ```
 
+**Hosting.** The app is published with GitHub Pages straight from the `main` branch root of the repository (no build step), at **https://ufdkxy.github.io/Kunundrum/** (capital K; the lowercase URL gives 404, URLs are case-sensitive). All paths are relative and file names are case-sensitive on Pages, so keep their case exact. The solver bundle works there unchanged (WASM embedded, Blob worker, single-threaded, no special headers). `Solver/kunsolve-linux-x86_64` is publicly downloadable as part of the repository but not linked from the app. A push to `main` is the deploy.
+
 No server or framework is required by the JavaScript sources. The native solver and the historical Python parser (`parse.py`) are **separate command-line programs**, not browser integrations (the definitive parser, `parser.js`, runs in the browser). The solver is also available in the browser: `Solver/wasm/` builds it with Emscripten to one ASCII file (`kunsolve-bundle.js`, WASM embedded as base64) that `solver-client.js` runs in a Blob worker, so it works from `file://` and over http(s) alike. `solver-ui.js` is the Solver dialog (button in the Replay panel, disabled while editing). Results are verified by replaying the returned route through `Codec.decodeBoard`; the native CLI stays the reference implementation.
 
 ## 2. Browser modules and responsibilities
