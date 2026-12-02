@@ -445,6 +445,7 @@ body.edit-mode .board-bottom .view-options,body.edit-mode #board-hint{display:no
 .editor-delete{width:100%}
 .editor-action-row button{flex:1;font-size:11px;min-width:0;padding:9px 6px}
 #editor-status{font-size:11px;color:#80cdcf;min-height:14px;line-height:1.4}
+#editor-status:empty{display:none}
 #editor-status.error{color:#ff9999}
 @media(max-width:600px){.editor-tools{grid-template-columns:repeat(4,minmax(0,1fr))}.editor-panel{padding:12px}}
 
@@ -466,6 +467,7 @@ body.edit-mode #board-stage.editor-grabbing,body.edit-mode #board-stage.editor-g
 
 /* v1.3.2 — contextual palette and live object drag */
 .editor-options [hidden]{display:none!important}
+.editor-options:not(:has(> :not([hidden]):not(.editor-param-row),> .editor-param-row > :not([hidden]))){display:none}
 .editor-floating-tile{opacity:.92;filter:drop-shadow(0 0 7px #9cf4ff);pointer-events:none}
 body.edit-mode #board-stage.editor-grabbing .editor-floating-tile{cursor:grabbing}
 
