@@ -205,7 +205,8 @@ body.edit-mode .level-heading > [data-icon] { display: none; }
 .rule-grid p { color: #8ba2b0; font-size: 11px; line-height: 1.8; }
 .help-box { margin-top: 26px; padding: 16px 18px; border: 1px solid #2c4450; border-radius: 7px; background: #0f202a; }
 .help-box h3 { margin-bottom: 8px; color: #c9e1dc; font-size: 12px; font-weight: 550; }
-.help-box p { color: #8fa9b7; font-size: 11px; line-height: 1.9; }
+.help-box p, .help-box ul { color: #8fa9b7; font-size: 11px; line-height: 1.9; }
+.help-box ul { margin: 0; padding-left: 18px; list-style: disc; }
 .help-box code { color: #badbd1; }
 .shortcut-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 20px; margin-top: 24px; }
 .shortcut-grid > span { display: flex; align-items: center; gap: 10px; color: #8aa4b3; font-size: 11px; }
