@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.11.11'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.11.12'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -212,7 +212,7 @@ function showError(id, message = '') {
   $(id).hidden = !message;
 }
 function stopPlayback() { isPlaying = false; playEpoch++; renderControls(); }
-function cancelMotion() { animationEpoch++; busy = false; stopPlayback(); }
+function cancelMotion() { animationEpoch++; busy = false; stopPlayback(); animCancel?.(); }
 function getNotation(end = frames.length - 1) { return formatSolution(frames.slice(1, end + 1).map(frame => frame.record)); }
 function initialFrame(nextBoard) { return { state: createInitialState(nextBoard), path: [], record: null, events: [] }; }
 
@@ -257,6 +257,12 @@ function adoptBoard(nextBoard, replayFrames, at = 0) {
   persist();
 }
 
+let persistTimer = 0;
+function persistSoon() { // saving serializes the whole route; keep it out of the move-end frame
+  clearTimeout(persistTimer);
+  persistTimer = setTimeout(() => { persistTimer = 0; persist(); }, 250);
+}
+document.addEventListener('visibilitychange', () => { if (persistTimer && document.visibilityState === 'hidden') { clearTimeout(persistTimer); persistTimer = 0; persist(); } });
 function persist() {
   try {
     const records = getNotation();
@@ -434,6 +440,7 @@ function renderSvg(b, s, options = {}) {
   return mini?svg.replace(/<filter [\s\S]*?<\/filter>/g,'').replace(/ filter="url\(#[^)]*\)"/g,''):svg;
 }
 
+let lastBoardBase = '';
 function renderBoard(trace = frames[cursor]) {
   // Outline follows the current control selection. Trail remains the last move.
   const outlinedBallId = selected;
@@ -441,7 +448,9 @@ function renderBoard(trace = frames[cursor]) {
   // Two stacked SVGs: the static board (walls, glows, elements, trail) and a transparent ball layer on top.
   // A moving ball then repaints only its own small layer instead of the whole board.
   const layers = renderSvg(board,state(),{outlinedBallId,trace,split:true});
-  $('board-stage').innerHTML = `<div class="board-layers">${layers.base}${layers.balls}</div>`;
+  const stage = $('board-stage'), wrap = stage.querySelector(':scope > .board-layers');
+  if (wrap && lastBoardBase === layers.base) wrap.querySelector(':scope > .board-balls').outerHTML = layers.balls; // static board unchanged: swap the ball layer only
+  else { stage.innerHTML = `<div class="board-layers">${layers.base}${layers.balls}</div>`; lastBoardBase = layers.base; }
 }
 let generatingRandom = false;
 // New random: the same generator as the editor's "Generate random board" link, but the board goes straight into play (no edit mode).
@@ -600,11 +609,16 @@ function focusBallInDirection(direction) {
   $(`ball-${id}`)?.focus({preventScroll:true});
 }
 
+let animCancel=null; // set while a move animation runs; cancelMotion() calls it
+// The move is one Web Animations call on a plain HTML copy of the ball (own compositing layer), so the
+// browser's compositor moves it without repainting any SVG and a busy main thread cannot make it jerk.
 async function animatePath(id,path) {
   if(path.length<2||matchMedia('(prefers-reduced-motion: reduce)').matches)return true;
   const epoch=animationEpoch;
   const element=$(`ball-${id}`);
-  if(!element)return true;
+  const svgRoot=element?.ownerSVGElement, layers=svgRoot?.parentElement;
+  const ctm=svgRoot?.getScreenCTM?.();
+  if(!element||!layers||!ctm||typeof element.animate!=='function')return true;
   const pad=settings.coordinates?35:18;
   const xy=p=>({x:pad+(p.x-.5)*64,y:pad+(board.height-p.y+.5)*64});
   // Per-segment durations: moves are quick, a teleport is a ~1s fade-out / fade-in.
@@ -614,64 +628,66 @@ async function animatePath(id,path) {
   const moveScale=moveTotal?Math.min(1400,Math.max(180,moveTotal))/moveTotal:1;
   const durations=segments.map((ms,i)=>(path[i+1].teleport?ms:ms*moveScale)/settings.speed);
   const duration=durations.reduce((sum,ms)=>sum+ms,0);
-  const svgRoot=element.ownerSVGElement;
-  const rings=[];
-  function ring(p,color){
-    if(!svgRoot)return null;
-    const c=document.createElementNS('http://www.w3.org/2000/svg','circle');
-    c.setAttribute('r','20');c.setAttribute('fill','none');c.setAttribute('stroke',color);c.setAttribute('stroke-width','4');
-    c.setAttribute('transform',`translate(${p.x},${p.y})`);c.setAttribute('pointer-events','none');c.style.opacity='0';
-    svgRoot.insertBefore(c,element);rings.push(c);return c;
+  const NS='http://www.w3.org/2000/svg', HALF=52, k=ctm.a, box=layers.getBoundingClientRect();
+  const tf=(p,s=1,dx=0,dy=0)=>{const q=xy(p);return `translate(${k*(q.x+dx-HALF)+ctm.e-box.left}px,${k*(q.y+dy-HALF)+ctm.f-box.top}px) scale(${s})`;};
+  const divs=[];
+  function fly(inner){ // an absolutely positioned HTML box holding a small SVG, centred on the point it is moved to
+    const d=document.createElement('div');
+    d.style.cssText=`position:absolute;left:0;top:0;width:${2*HALF*k}px;height:${2*HALF*k}px;pointer-events:none;will-change:transform,opacity;transform-origin:50% 50%`;
+    const s=document.createElementNS(NS,'svg');
+    s.setAttribute('viewBox',`${-HALF} ${-HALF} ${2*HALF} ${2*HALF}`);s.setAttribute('width','100%');s.setAttribute('height','100%');s.style.overflow='visible';
+    s.appendChild(inner);d.appendChild(s);layers.appendChild(d);divs.push(d);return d;
   }
   const ballColor=element.querySelector('.orb-core')?.style.stroke||'#8feeff';
-  // Use the animation-frame clock from the first callback. Its timestamp can
-  // precede performance.now() read while scheduling that same frame.
-  let start;
-  const cleanup=()=>{rings.forEach(r=>r.remove());element.style.opacity='1';};
-  const tele=new Map();
-  return new Promise(resolve=>{
-    function skipAnimation(error){
-      // Motion is cosmetic: commit the already-validated move without tweening
-      // if rendering fails, rather than leaving the controls permanently busy.
-      console.warn('Kunundrum: skipped a failed move animation.',error);
-      cleanup();
-      resolve(epoch===animationEpoch);
-    }
-    function frame(now){
-      if(epoch!==animationEpoch){cleanup();resolve(false);return;}
-      try{
-        if(start===undefined)start=now;
-        const elapsed=Math.max(0,Math.min(duration,now-start));
-        let index=0,acc=0;
-        while(index<durations.length-1&&elapsed>=acc+durations[index]){acc+=durations[index];index++;}
-        const offset=durations[index]?Math.min(1,(elapsed-acc)/durations[index]):1;
-        const a=xy(path[index]),z=xy(path[index+1]);
-        if(path[index+1].teleport){
-          if(!tele.has(index))tele.set(index,[ring(a,ballColor),ring(z,ballColor)]);
-          const [ra,rz]=tele.get(index);
-          const ease=t=>t*t*(3-2*t);
-          let target,opacity,scale;
-          if(offset<.4){const t=ease(offset/.4);target=a;opacity=1-t;scale=1-.75*t;}
-          else if(offset<.6){target=z;opacity=0;scale=.25;}
-          else{const t=ease((offset-.6)/.4);target=z;opacity=t;scale=.25+.75*t;}
-          element.setAttribute('transform',`translate(${target.x},${target.y}) scale(${scale})`);element.style.opacity=String(opacity);
-          // Expanding ring at the departure portal while fading out, and at the arrival portal while fading in.
-          const pulse=(r,t)=>{if(!r)return;r.style.opacity=t>0&&t<1?String(.9*(1-t)):'0';r.setAttribute('r',String(20+26*t));};
-          pulse(ra,Math.min(1,offset/.5));pulse(rz,Math.max(0,(offset-.5)/.5));
-        }else if(path[index+1].tunnel){
-          // Slide out through the entrance side, then in through the partner's side.
-          const D={u:[0,-1],d:[0,1],l:[-1,0],r:[1,0]},ov=D[path[index+1].via],ou=D[path[index+1].out];
-          if(offset<.5){const t=offset/.5;element.setAttribute('transform',`translate(${a.x+ov[0]*32*t},${a.y+ov[1]*32*t})`);element.style.opacity=String(1-t);}
-          else{const t=(offset-.5)/.5;element.setAttribute('transform',`translate(${z.x+ou[0]*32*(1-t)},${z.y+ou[1]*32*(1-t)})`);element.style.opacity=String(t);}
-        }else{
-          element.setAttribute('transform',`translate(${a.x+(z.x-a.x)*offset},${a.y+(z.y-a.y)*offset})`);element.style.opacity='1';
+  const last=xy(path[path.length-1]);
+  const cleanup=()=>{divs.forEach(d=>d.remove());element.setAttribute('transform',`translate(${last.x},${last.y})`);element.style.visibility='';element.style.opacity='1';};
+  let main;
+  try{
+    // Expanding rings at the departure portal (fading out) and the arrival portal (fading in); they sit under the ball.
+    let t=0;const frames=[];
+    const key=(time,p,o={})=>frames.push({offset:Math.min(1,time/duration),transform:tf(p,o.s??1,o.dx??0,o.dy??0),opacity:o.o??1,...(o.easing?{easing:o.easing}:{})});
+    for(let i=0;i<path.length-1;i++){
+      const a=path[i],z=path[i+1],d=durations[i],t0=t,t1=t+d;
+      if(z.teleport){
+        for(const [p,delay] of [[a,t0],[z,t0+d*.5]]){
+          const c=document.createElementNS(NS,'circle');
+          c.setAttribute('r','20');c.setAttribute('fill','none');c.setAttribute('stroke',ballColor);c.setAttribute('stroke-width','3');
+          const ring=fly(c);ring.style.opacity='0';
+          ring.animate([{opacity:.9,transform:tf(p,1)},{opacity:0,transform:tf(p,2.3)}],{delay,duration:d*.5,fill:'forwards',easing:'linear'});
         }
-        if(elapsed>=duration){cleanup();element.setAttribute('transform',`translate(${xy(path[path.length-1]).x},${xy(path[path.length-1]).y})`);resolve(true);}else requestAnimationFrame(frame);
-      }catch(error){
-        skipAnimation(error);
+        key(t0,a,{easing:'ease-in-out'});
+        key(t0+d*.4,a,{s:.25,o:0});
+        key(t0+d*.6,z,{s:.25,o:0,easing:'ease-in-out'});
+        key(t1,z);
+      }else if(z.tunnel){
+        // Slide out through the entrance side, then in through the partner's side.
+        const D={u:[0,-1],d:[0,1],l:[-1,0],r:[1,0]},ov=D[z.via],ou=D[z.out];
+        key(t0,a);
+        key(t0+d*.5,a,{dx:ov[0]*32,dy:ov[1]*32,o:0});
+        key(t0+d*.5+.01,z,{dx:ou[0]*32,dy:ou[1]*32,o:0});
+        key(t1,z);
+      }else{
+        if(i===0)key(0,a);
+        key(t1,z);
       }
+      t=t1;
     }
-    try{requestAnimationFrame(frame);}catch(error){skipAnimation(error);}
+    const g=element.cloneNode(true);
+    for(const n of ['id','data-ball','role','tabindex','aria-label','aria-disabled','transform'])g.removeAttribute(n);
+    const ball=fly(g);
+    main=ball.animate(frames,{duration,fill:'forwards',easing:'linear'});
+    element.style.visibility='hidden';
+  }catch(error){
+    console.warn('Kunundrum: skipped a failed move animation.',error);
+    cleanup();
+    return epoch===animationEpoch;
+  }
+  return new Promise(resolve=>{
+    let done=false;
+    const finish=ok=>{if(done)return;done=true;animCancel=null;cleanup();resolve(ok&&epoch===animationEpoch);};
+    animCancel=()=>finish(false);
+    main.onfinish=()=>finish(true);
+    main.oncancel=()=>finish(false);
   });
 }
 
@@ -689,7 +705,7 @@ async function makeMove(id,direction) {
   if(!done)return;
   frames=frames.slice(0,cursor+1);frames.push(result);cursor++;mode='manual';busy=false;
   selected=selectionAfterMove(id);
-  render();persist();
+  render();persistSoon();
   if(isComplete(state()))toast(`Complete in ${state().moves} moves. Final score: ${state().score}.`);
 }
 
@@ -747,7 +763,7 @@ async function nextStep() {
   cursor++;busy=false;
   // Switch to another movable ball after docking; the trail remains this move.
   selected=selectionAfterMove(next.record.ballId);
-  render();persist();return true;
+  render();persistSoon();return true;
 }
 async function playRoute() {
   if(isPlaying){stopPlayback();return;}

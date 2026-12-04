@@ -100,7 +100,7 @@ body.edit-mode .level-heading > [data-icon] { display: none; }
 .view-toggle.active, .view-toggle[aria-pressed="true"] { color: #98e8c7; }
 .view-toggle:hover { color: var(--mint); }
 .board-stage { display: flex; align-items: center; justify-content: center; min-height: 400px; padding: 16px; position: relative; touch-action: none; background: radial-gradient(ellipse at 50% 42%, #172a35 0, #101e28 56%, #0f1a23 100%); }
-.board-layers { display: grid; width: 100%; }
+.board-layers { display: grid; width: 100%; position: relative; }
 .board-layers > .board-svg { grid-area: 1 / 1; }
 .board-layers > .board-balls { will-change: transform; } /* own compositing layer: moving balls don't repaint the board */
 .board-svg { display: block; width: 100%; height: auto; max-height: 560px; user-select: none; -webkit-user-select: none; overflow: visible; }
