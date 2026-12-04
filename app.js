@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.11.12'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.11.13'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -330,7 +330,8 @@ function renderSvg(b, s, options = {}) {
   const pad = coordinates ? 35 : mini ? 10 : 18;
   const width = b.width * cell + pad * 2;
   const height = b.height * cell + pad * 2;
-  const prefix = mini ? `preview-${b.id.replace(/[^a-zA-Z0-9]/g, '-')}` : 'main';
+  const shared = mini && options.sharedDefs; // level previews: one common defs block in the page instead of ~64 defs elements per preview
+  const prefix = options.prefix || (shared ? `pv-${WALL_THEMES[b.wallColor] ? b.wallColor : 'B'}` : mini ? `preview-${b.id.replace(/[^a-zA-Z0-9]/g, '-')}` : 'main');
   const xy = p => ({ x: pad + (p.x - .5) * cell, y: pad + (b.height - p.y + .5) * cell });
   const wallKeys = new Set(b.walls.map(p => `${p.x},${p.y}`));
   const floor = (x, y) => x >= 1 && x <= b.width && y >= 1 && y <= b.height && !wallKeys.has(`${x},${y}`);
@@ -354,16 +355,18 @@ function renderSvg(b, s, options = {}) {
   let boundary = '';
   const SIDE_OF = {'-1,0':'l','1,0':'r','0,1':'u','0,-1':'d'};
   const openings = new Set((b.tunnels||[]).flatMap(t=>[t.a,t.b].map(e=>`${e.x},${e.y},${e.side}`)));
+  let floorPath = '', dockedSvg = ''; // all floor cells are one path (was one rect per cell)
   for (let y = 1; y <= b.height; y++) for (let x = 1; x <= b.width; x++) {
     if (!floor(x, y)) continue;
     const px = pad + (x - 1) * cell, py = pad + (b.height - y) * cell;
-    svg += `<rect class="grid-cell" x="${px}" y="${py}" width="${cell}" height="${cell}" style="fill:url(#${prefix}-floor);stroke:${theme.cell};stroke-width:.8"/>`;
+    floorPath += `M${px} ${py}h${cell}v${cell}h-${cell}z`;
     const dockedColor = dockedGoalColors.get(`${x},${y}`);
-    if (dockedColor) svg += `<rect class="docked-goal-cell" x="${px}" y="${py}" width="${cell}" height="${cell}" fill="${dockedColor}" fill-opacity=".22" pointer-events="none"/>`;
+    if (dockedColor) dockedSvg += `<rect class="docked-goal-cell" x="${px}" y="${py}" width="${cell}" height="${cell}" fill="${dockedColor}" fill-opacity=".22" pointer-events="none"/>`;
     for (const [dx, dy, x1, y1, x2, y2] of [[-1,0,px,py,px,py+cell],[1,0,px+cell,py,px+cell,py+cell],[0,1,px,py,px+cell,py],[0,-1,px,py+cell,px+cell,py+cell]]) {
       if (!floor(x+dx,y+dy) && !openings.has(`${x},${y},${SIDE_OF[dx+','+dy]}`)) boundary += `M${x1} ${y1}L${x2} ${y2}`;
     }
   }
+  svg += `<path class="grid-cell" d="${floorPath}" style="fill:url(#${prefix}-floor);stroke:${theme.cell};stroke-width:.8"/>${dockedSvg}`;
   svg += `<g fill="none" stroke-linecap="round" stroke-linejoin="round" pointer-events="none"><path d="${boundary}" stroke="${theme.glow}" stroke-width="9" opacity=".65" filter="url(#${prefix}-glow)"/><path d="${boundary}" stroke="${theme.mid}" stroke-width="4.5"/><path d="${boundary}" stroke="${theme.core}" stroke-width="1.9"/></g>`;
   (b.tunnels||[]).forEach((t,i)=>{
     for (const e of [t.a,t.b]) {
@@ -437,6 +440,7 @@ function renderSvg(b, s, options = {}) {
   }
   if(options.split)return {base:svg.slice(0,ballsStart)+'</svg>',balls:`<svg class="board-svg board-balls" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">${svg.slice(ballsStart)}</svg>`};
   svg+='</svg>';
+  if(shared)return svg.replace(/<defs>[\s\S]*?<\/defs>/,'').replace(/ (?:role="img"|aria-label="[^"]*")/g,'');
   return mini?svg.replace(/<filter [\s\S]*?<\/filter>/g,'').replace(/ filter="url\(#[^)]*\)"/g,''):svg;
 }
 
@@ -797,10 +801,21 @@ try { localStorage.removeItem('kunundrum.chapter.v1'); } catch {} // superseded 
 // previews are rendered lazily when they scroll near the viewport.
 let levelCardsBuilt = false, spyFrame = 0;
 const levelById = new Map(LEVELS.map(level => [level.id, level]));
+function ensurePreviewDefs() { // the defs every preview references: one copy per wall theme, in a zero-size SVG
+  if ($('preview-defs')) return;
+  let defs = '';
+  for (const color of Object.keys(WALL_THEMES)) {
+    const tiny = validateBoard({id: 'pv', title: 'pv', width: 2, height: 1, wallColor: color, balls: [{color: 'B', x: 1, y: 1}], goals: [{color: 'B', x: 2, y: 1}]});
+    defs += renderSvg(tiny, createInitialState(tiny), {mini: true, prefix: `pv-${color}`}).match(/<defs>[\s\S]*?<\/defs>/)[0];
+  }
+  document.body.insertAdjacentHTML('beforeend', `<svg id="preview-defs" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">${defs}</svg>`);
+}
 function fillPreview(el) {
   if (el.firstChild) return;
   const level = levelById.get(el.parentElement.dataset.level);
-  if (level) el.innerHTML = renderSvg(level, createInitialState(level), {mini: true});
+  if (!level) return;
+  ensurePreviewDefs();
+  el.innerHTML = renderSvg(level, createInitialState(level), {mini: true, sharedDefs: true});
 }
 function buildLevelCards() {
   levelCardsBuilt = true;
@@ -825,9 +840,12 @@ function refreshLevelCards() { // best scores and the current level change betwe
     const best = bestScores[card.dataset.level];
     card.classList.toggle('active', currentPresetId === card.dataset.level);
     const known = best ? bestKnownScore(levelById.get(card.dataset.level)) : null;
-    card.querySelector('.level-card-title span').innerHTML = best ? `${known === null ? icon('check') : starsHtml(starCount(best.score, known))} ${best.score}` : '';
+    const html = best ? `${known === null ? icon('check') : starsHtml(starCount(best.score, known))} ${best.score}` : '';
+    const span = card.querySelector('.level-card-title span');
+    if (card._best !== html) { span.innerHTML = html; card._best = html; }
   }
 }
+(window.requestIdleCallback || (f => setTimeout(f, 800)))(() => { if (!levelCardsBuilt) buildLevelCards(); }); // build the (empty) card list while idle, so opening it is instant
 function revealChapterButton() { // keep the active chapter button visible in the chapter bar
   const bar = $('chapter-bar'), act = bar.querySelector('.active');
   if (!act) return;
