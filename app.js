@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.11.15'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.11.16'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -616,11 +616,13 @@ function focusBallInDirection(direction) {
   $(`ball-${id}`)?.focus({preventScroll:true});
 }
 
+// Speed 0× means no move animation (replay keeps its 1× pacing between steps).
+function animationsOn() { return settings.speed > 0 && !matchMedia('(prefers-reduced-motion: reduce)').matches; }
 let animCancel=null; // set while a move animation runs; cancelMotion() calls it
 // The move is one Web Animations call on a plain HTML copy of the ball (own compositing layer), so the
 // browser's compositor moves it without repainting any SVG and a busy main thread cannot make it jerk.
 async function animatePath(id,path) {
-  if(path.length<2||matchMedia('(prefers-reduced-motion: reduce)').matches)return true;
+  if(path.length<2||!animationsOn())return true;
   const epoch=animationEpoch;
   const element=$(`ball-${id}`);
   const svgRoot=element?.ownerSVGElement, layers=svgRoot?.parentElement;
@@ -707,7 +709,8 @@ async function makeMove(id,direction) {
   if(result.kind!=='ok'){renderBoard();toast(result.message,true);return;}
   const nextRecords = [...frames.slice(1,cursor+1).map(frame=>frame.record),result.record];
   if(formatSolution(nextRecords).length > MAX_ROUTE_CHARACTERS){renderBoard();toast('This route has reached the 10,000-character limit. Go back to an earlier move to start a new branch.',true);return;}
-  busy=true;selected=id;renderBoard(result);renderControls();renderMeta();
+  busy=true;selected=id;
+  if(animationsOn()){renderBoard(result);renderControls();renderMeta();}
   const done=await animatePath(id,result.path);
   if(!done)return;
   frames=frames.slice(0,cursor+1);frames.push(result);cursor++;mode='manual';busy=false;
@@ -765,7 +768,8 @@ async function nextStep() {
   if(busy||cursor>=frames.length-1)return false;
   const next=frames[cursor+1];
   syncClock(next.phases);
-  busy=true;selected=next.record.ballId;renderBoard(next);renderControls();renderMeta();
+  busy=true;selected=next.record.ballId;
+  if(animationsOn()){renderBoard(next);renderControls();renderMeta();}
   if(!await animatePath(next.record.ballId,next.path))return false;
   cursor++;busy=false;
   // Switch to another movable ball after docking; the trail remains this move.
@@ -779,7 +783,7 @@ async function playRoute() {
   isPlaying=true;mode='replay';const epoch=++playEpoch;renderControls();renderMeta();renderHistory();
   while(isPlaying&&epoch===playEpoch&&cursor<frames.length-1) {
     if(!await nextStep())break;
-    if(cursor<frames.length-1)await new Promise(resolve=>setTimeout(resolve,320/settings.speed));
+    if(cursor<frames.length-1)await new Promise(resolve=>setTimeout(resolve,320/(settings.speed||1)));
   }
   if(epoch===playEpoch){isPlaying=false;renderControls();renderMeta();renderHistory();}
 }
@@ -1249,7 +1253,7 @@ function boot() {
     settings.labels=previous?.labels!==false; // default on
     settings.trail=previous?.trail===true;
     settings.outline=previous?.outline===true;
-    settings.speed=[.5,1,2].includes(previous?.speed)?previous.speed:1;
+    settings.speed=[0,.5,1,2].includes(previous?.speed)?previous.speed:(matchMedia('(pointer: coarse) and (hover: none)').matches?0:1); // phones default to no animation
     viewSettingsInitialized=true;
   }
   try {

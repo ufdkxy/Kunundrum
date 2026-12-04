@@ -642,3 +642,10 @@ body.edit-mode .selected-info { display:none; }
 .stars .off { opacity: .28; }
 .stars .off svg { fill: none; }
 .level-card-title .stars svg { width: 13px; height: 13px; }
+
+/* Landscape phones: the right column stretches to the board's height and Move history takes the spare room. */
+@media (orientation:landscape) and (max-height:520px) {
+  .compact-layout .play-layout { align-items:stretch; }
+  .compact-layout .control-column { flex-direction:column; min-height:0; }
+  .compact-layout .timeline-panel { flex:1 1 0; min-height:120px; }
+}
