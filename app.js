@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.11.14'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.11.15'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -81,7 +81,10 @@ function initCompactLayout() {
     const panelTop = panel.getBoundingClientRect().top + window.scrollY;
     const availableHeight = Math.max(1, viewportHeight - panelTop - bottom.getBoundingClientRect().height
       - pixels(panelStyle.borderTopWidth) - pixels(panelStyle.borderBottomWidth) - pixels(stageStyle.paddingTop) - pixels(stageStyle.paddingBottom) - 8);
-    const scale = Math.min(availableWidth / viewBox[2], availableHeight / viewBox[3]);
+    // Phones and small windows (portrait, or short landscape): fit the panel's width and let the page scroll;
+    // elsewhere the whole board must also fit the viewport height.
+    const widthOnly = matchMedia('(max-width: 900px), (orientation: landscape) and (max-height: 520px)').matches;
+    const scale = widthOnly ? availableWidth / viewBox[2] : Math.min(availableWidth / viewBox[2], availableHeight / viewBox[3]);
     for (const [property, value] of [['--board-fit-width', Math.floor(viewBox[2] * scale)], ['--board-fit-height', Math.floor(viewBox[3] * scale)]]) {
       const next = `${Math.max(1, value)}px`;
       if (stage.style.getPropertyValue(property) !== next) stage.style.setProperty(property, next);

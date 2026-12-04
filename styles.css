@@ -410,17 +410,19 @@ body.edit-mode .level-heading > [data-icon] { display: none; }
   
 /* Phones, portrait: title, Score/Docked and the tool buttons share one header row (stacked label over value). */
 @media (max-width:640px) {
-  .compact-layout .site-header { grid-template-columns:minmax(0,1fr) auto auto; gap:8px; }
+  .compact-layout .site-header { grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:8px; } /* symmetric side columns keep Score/Docked centred on the page */
   .compact-layout .header-identity { grid-column:1; grid-row:1; }
-  .compact-layout .scoreboard { grid-column:2; grid-row:1; justify-self:auto; }
-  .compact-layout .header-actions { grid-column:3; grid-row:1; }
+  .compact-layout .scoreboard { grid-column:2; grid-row:1; justify-self:center; }
+  .compact-layout .header-actions { grid-column:3; grid-row:1; justify-self:end; gap:2px; }
+  .compact-layout .header-actions .quiet-button, .compact-layout .header-actions .primary-button { width:29px; }
   .compact-layout .score-stat, .compact-layout .score-stat:first-child { display:block; padding:0 7px; }
   .compact-layout .score-stat:first-child { padding-left:0; }
   .compact-layout .score-stat:last-child { padding-right:0; }
   .compact-layout .stat-label { margin:0 0 1px; }
   .compact-layout .score-stat strong { font-size:20px; }
 }
-@media (max-width:440px) { .compact-layout .brand { display:none; } } /* leave the room to the level title */
+@media (max-width:440px) { .compact-layout .brand { display:none; } }
+@media (max-width:370px) { .compact-layout .header-actions .quiet-button, .compact-layout .header-actions .primary-button { width:26px; padding:5px; } } /* leave the room to the level title */
 
 /* Phones, landscape (or any short window): the desktop arrangement, board left and panels right, in a one-row header. */
 @media (orientation:landscape) and (max-height:520px) {
