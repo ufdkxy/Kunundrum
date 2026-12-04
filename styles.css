@@ -587,8 +587,11 @@ body.edit-mode .selected-info { display:none; }
 .board-bottom, .compact-layout .board-bottom { flex-wrap: nowrap; }
 .board-bottom > * { flex-shrink: 0; }
 .board-bottom #board-hint, .compact-layout .board-bottom #board-hint { flex: 1 1 0; min-width: 0; overflow: hidden; white-space: nowrap; justify-content: flex-end; }
-.board-bottom .selected-info { min-width: 0; }
-.board-bottom .completion-inline { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Priority: stars + Next puzzle / New random never shrink or clip; the selected-ball text gives way first (ellipsis), then the hint. */
+.board-bottom .selected-info { min-width: 0; flex: 0 1 auto; overflow: hidden; }
+.board-bottom .selected-info > * { flex-shrink: 0; }
+.board-bottom .selected-info #selected-name { flex-shrink: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.board-bottom .completion-inline { flex: 0 0 auto; min-width: max-content; white-space: nowrap; }
 
 /* Stars (3-star scoring) */
 .stars { color: #f2c14e; display: inline-flex; align-items: center; gap: 1px; vertical-align: middle; }
