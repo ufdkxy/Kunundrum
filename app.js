@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.11.10'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.11.11'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -69,7 +69,7 @@ function initCompactLayout() {
   const pixels = value => Number.parseFloat(value) || 0;
   function fitBoardToViewport() {
     resizeFrame = 0;
-    const svg = stage.querySelector(':scope > .board-svg');
+    const svg = stage.querySelector('.board-svg');
     if (!svg) return;
     const viewBox = svg.getAttribute('viewBox')?.trim().split(/[\s,]+/).map(Number);
     if (!viewBox || viewBox.length !== 4 || !viewBox.every(Number.isFinite) || viewBox[2] <= 0 || viewBox[3] <= 0) return;
@@ -421,6 +421,7 @@ function renderSvg(b, s, options = {}) {
     const a=xy(trace.path[0]);
     svg += `<circle cx="${a.x}" cy="${a.y}" r="5" fill="#051019" stroke="${color}" stroke-width="2.5"/><circle cx="${a.x}" cy="${a.y}" r="2.2" fill="#fff"/>`;
   }
+  const ballsStart=svg.length; // everything after this point is the ball layer
   const ballLabelMap=ballLabels(s); // labels are relative to this position: docked balls have none, a lone ball of a color is unnumbered
   for (const ball of s.balls) {
     const p=xy(ball), color=PALETTE[ball.color], active=!mini && settings.outline && options.outlinedBallId===ball.id;
@@ -428,6 +429,7 @@ function renderSvg(b, s, options = {}) {
     const numberSize=number.length===1?14:number.length===2?12:10;
     svg += `<g ${mini?'':`id="ball-${ball.id}" data-ball="${ball.id}" role="button" tabindex="${ball.locked?-1:0}" aria-disabled="${ball.locked}" aria-label="${COLOR_NAMES[ball.color]}${ballLabel.length>1?' '+ballLabel.slice(1):''}, ${pos(ball)}${ball.locked?', docked':', select ball'}"`} class="ball-hit${ball.locked?' locked':''}" style="outline:none;filter:none" transform="translate(${p.x},${p.y})"><circle r="31" fill="transparent"/>${active?`<circle class="selected-ring selected-glow" r="28" fill="none" stroke="${color}" stroke-width="9" stroke-opacity=".3"/><circle class="selected-ring selected-dash" r="27.5" fill="none" stroke="#f5ffff" stroke-width="3" stroke-opacity=".98" stroke-dasharray="5 4"/><circle class="selected-ring selected-inner" r="23.5" fill="none" stroke="${color}" stroke-width="1.5" stroke-opacity=".95" stroke-dasharray="5 4"/>`:''}<circle r="42" fill="url(#${prefix}-aura-${ball.color})" opacity="${ball.locked?'.45':'1'}" pointer-events="none"/><circle r="19" fill="${color}" opacity=".16" pointer-events="none"/><circle r="16" fill="none" stroke="${color}" stroke-opacity=".48" stroke-width="1.5" pointer-events="none"/><circle class="orb-core" r="${ball.locked?13:15}" fill="url(#${prefix}-orb-${ball.color})" style="stroke:${color};stroke-width:1"/>${number?`<text class="ball-number" x="0" y="0" text-anchor="middle" dominant-baseline="central" font-family="monospace" font-size="${numberSize}" font-weight="700" fill="#fff" aria-hidden="true" pointer-events="none" style="paint-order:stroke;stroke:#08131b;stroke-width:2.5;stroke-linejoin:round">${number}</text>`:ball.locked?'<path d="m-6 0 4 4 8-8" fill="none" stroke="#10202a" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>':''}</g>`;
   }
+  if(options.split)return {base:svg.slice(0,ballsStart)+'</svg>',balls:`<svg class="board-svg board-balls" viewBox="0 0 ${width} ${height}" xmlns="http://www.w3.org/2000/svg">${svg.slice(ballsStart)}</svg>`};
   svg+='</svg>';
   return mini?svg.replace(/<filter [\s\S]*?<\/filter>/g,'').replace(/ filter="url\(#[^)]*\)"/g,''):svg;
 }
@@ -436,7 +438,10 @@ function renderBoard(trace = frames[cursor]) {
   // Outline follows the current control selection. Trail remains the last move.
   const outlinedBallId = selected;
   if(window.KunEditor?.active){window.KunEditor.render();return;}
-  $('board-stage').innerHTML = renderSvg(board,state(),{outlinedBallId,trace});
+  // Two stacked SVGs: the static board (walls, glows, elements, trail) and a transparent ball layer on top.
+  // A moving ball then repaints only its own small layer instead of the whole board.
+  const layers = renderSvg(board,state(),{outlinedBallId,trace,split:true});
+  $('board-stage').innerHTML = `<div class="board-layers">${layers.base}${layers.balls}</div>`;
 }
 let generatingRandom = false;
 // New random: the same generator as the editor's "Generate random board" link, but the board goes straight into play (no edit mode).
@@ -774,7 +779,7 @@ try { const p = JSON.parse(localStorage.getItem(PUZZLES_KEY)); if (Number.isFini
 try { localStorage.removeItem('kunundrum.chapter.v1'); } catch {} // superseded by the saved scroll position
 // Puzzle dialog: one continuous list of all levels (a section per chapter, 4 cards per row, plain non-sticky chapter headings). Cards are built once;
 // previews are rendered lazily when they scroll near the viewport.
-let levelCardsBuilt = false, levelObserver = null, spyFrame = 0;
+let levelCardsBuilt = false, spyFrame = 0;
 const levelById = new Map(LEVELS.map(level => [level.id, level]));
 function fillPreview(el) {
   if (el.firstChild) return;
@@ -798,13 +803,6 @@ function buildLevelCards() {
     `<section class="level-chapter" data-chapter="${a}"><h3 class="chapter-heading">Chapter ${a}</h3><div class="chapter-grid">${byChapter.get(a).map(level =>
       `<button class="level-card" data-level="${escape(level.id)}"><div class="level-preview"></div><div class="level-card-title"><strong>${escape(level.title)}</strong><span></span></div></button>`).join('')}</div></section>`
   ).join('') + '<div class="level-spacer" aria-hidden="true"></div>';
-  const previews = $('level-cards').querySelectorAll('.level-preview');
-  if (typeof IntersectionObserver === 'function') {
-    levelObserver = new IntersectionObserver(entries => {
-      for (const entry of entries) if (entry.isIntersecting) { fillPreview(entry.target); levelObserver.unobserve(entry.target); }
-    }, {root: $('level-cards'), rootMargin: '500px 0px'});
-    previews.forEach(el => levelObserver.observe(el));
-  } else previews.forEach(fillPreview);
 }
 function refreshLevelCards() { // best scores and the current level change between visits
   for (const card of $('level-cards').querySelectorAll('.level-card')) {
@@ -822,10 +820,30 @@ function revealChapterButton() { // keep the active chapter button visible in th
     if (a.left < r.left || a.right > r.right) bar.scrollLeft = act.offsetLeft - bar.offsetLeft - (bar.clientWidth - act.offsetWidth) / 2;
   } else if (a.top < r.top || a.bottom > r.bottom) bar.scrollTop = act.offsetTop - bar.offsetTop - (bar.clientHeight - act.offsetHeight) / 2; // centre, so the previous chapter stays visible
 }
+function fillVisiblePreviews() { // synchronous, so a chapter jump never shows blank previews for a frame
+  const box = $('level-cards');
+  if (!box.clientHeight) return;
+  const b = box.getBoundingClientRect();
+  for (const el of box.querySelectorAll('.level-preview:empty')) {
+    const r = el.getBoundingClientRect();
+    if (r.bottom > b.top - 600 && r.top < b.bottom + 600) fillPreview(el);
+  }
+}
+let idleFillTimer = 0;
+function fillRemainingPreviews() { // background: render the rest in small batches while idle, nearest chapters first
+  clearTimeout(idleFillTimer);
+  const here = levelParts(levelsSelected || currentPresetId || '1.1')[0];
+  const rest = [...$('level-cards').querySelectorAll('.level-preview:empty')]
+    .sort((x, y) => Math.abs(Number(x.closest('.level-chapter').dataset.chapter) - here) - Math.abs(Number(y.closest('.level-chapter').dataset.chapter) - here));
+  let i = 0;
+  const step = () => { for (let n = 0; n < 4 && i < rest.length; n++) fillPreview(rest[i++]); if (i < rest.length) idleFillTimer = setTimeout(step, 30); };
+  idleFillTimer = setTimeout(step, 200);
+}
 function updateChapterSpy() { // the active chapter is the last one whose heading has reached the middle of the list (unless a jump pinned it)
   spyFrame = 0;
   const box = $('level-cards');
   if (!box.clientHeight) return;
+  fillVisiblePreviews();
   levelsScroll = box.scrollTop;
   let current = null;
   if (chapterPin && Math.abs(box.scrollTop - chapterPin.top) < 2) current = chapterPin.chapter;
@@ -892,6 +910,8 @@ function openLevels() {
   const card = levelCardList().find(c => c.dataset.level === levelsSelected);
   if (levelsScroll == null) scrollToChapter(levelParts(levelsSelected)[0]);
   else { box.scrollTop = levelsScroll; chapterPin = null; updateChapterSpy(); selectCard(card, false); }
+  fillVisiblePreviews();
+  fillRemainingPreviews();
 }
 function levelsKey(event) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
