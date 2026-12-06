@@ -8,7 +8,7 @@ const {Core,Codec,Collection}=vm.runInContext('({Core,Codec,Collection})',ctx);
 let n=0;const ok=(name)=>{n++;console.log('ok',name);};
 // 1. Catalog: every line decodes, re-encodes to itself (board + route) and its route completes the board.
 for(const {id,code} of Collection.entries){assert(code.startsWith('K4.'),id);const extra={},b=Codec.decodeBoard(code,undefined,extra);assert(extra.route,id);
- const solution=Codec.decodeRouteCode(b,extra.route);assert(!/[,\s]/.test(solution),id);assert.equal(Codec.encodeBoard(b)+Codec.encodeRoute(b,solution),code,id);
+ const info={},solution=Codec.decodeRouteCode(b,extra.route,info);assert(!/[,\s]/.test(solution),id);assert.equal(info.optimal,id!=='10.10',id+' optimal flag (every catalog route but 10.10 is proven optimal)');assert.equal(Codec.encodeBoard(b)+Codec.encodeRoute(b,solution,info.optimal),code,id);
  const full=Core.validateBoard({...b,id,title:'Level '+id,solution});let st=Core.createInitialState(full);
  const resolve=Core.createResolver();for(const t of Core.parseSolution(solution)){const m=Core.applyMove(st,full,resolve(st,t),t.direction,t.choices);assert.equal(m.kind,'ok',id);st=m.state;}assert(Core.isComplete(st),id);}
 ok(`catalog: ${Collection.entries.length} levels canonical (board + route) and solved`);
@@ -38,6 +38,7 @@ assert.deepEqual(Core.parseSolution('1l2u').map(t=>t.identifier+t.direction),['1
  assert.deepEqual(Object.values(Core.ballLabels(Core.createInitialState(b))),['R1','R2']);
  assert.throws(()=>play('Ru'),/ambiguous/);assert.throws(()=>play('R3u'),/no unlocked ball/);
  // the route codec stores the rank among unlocked balls, so it round-trips through swaps
+ {const z=Codec.encodeRoute(b,'R1uR1d',true),i={};assert.equal(Codec.decodeRouteCode(b,z,i),'R1uR1d');assert(i.optimal);assert.notEqual(z,Codec.encodeRoute(b,'R1uR1d'));const j={};Codec.decodeRouteCode(b,Codec.encodeRoute(b,'R1uR1d'),j);assert.equal(j.optimal,false);}
  for(const text of ['R1uR1d','R1ur']){assert.equal(Codec.decodeRouteCode(b,Codec.encodeRoute(b,text)),text);}
  ok('relative labels, physical-ball groups, route codec');}
 // 3. Rejections.

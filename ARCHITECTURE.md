@@ -108,13 +108,13 @@ Codes are `K4.` plus an alphanumeric text payload describing the **board only** 
 
 ```text
 varuint: numberOfMoves (1..10000)
-byte: choiceMode         0 = none, 1 = explicit rotating-arrow orientations (at most 2 per move)
+byte: mode               bit 0 = explicit rotating-arrow orientations (at most 2 per move); bit 1 = route proven optimal (only 0-3 are valid)
 bits: packed move codes (ceil(log2(4 * numberOfBalls)) per move)
-[if choiceMode 1: varuint choiceCount for EACH move]
-[if choiceMode 1: all packed choice directions, 2 bits each]
+[if mode bit 0: varuint choiceCount for EACH move]
+[if mode bit 0: all packed choice directions, 2 bits each]
 ```
 
-Both bitstreams are **MSB-first** within each byte; unused low padding bits must be zero. The mode-1 counts precede the single flattened choice bitstream. The decoder validates the reconstructed moves by **replaying them**, so invalid routes are rejected by the JavaScript decoder.
+Both bitstreams are **MSB-first** within each byte; unused low padding bits must be zero. The choice counts precede the single flattened choice bitstream. The decoder validates the reconstructed moves by **replaying them**, so invalid routes are rejected by the JavaScript decoder.
 
 Browser size limits: board code at most 1,000 characters, full URL at most 131,072, route/solution text at most 10,000 characters; the controller accepts at most **2,000 replay moves** even though the underlying compact move stream supports up to 10,000.
 

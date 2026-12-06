@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.12.2'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.13.0'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -164,7 +164,8 @@ function initHelpIcons() {
 const LEVELS = CATALOG_ENTRIES.map(({id,code}) => {
   // K4 stores the board only: the catalog line supplies the id, the title is derived and the route follows the board code.
   const extra = {}, level = decodeBoard(code, undefined, extra);
-  return validateBoard({...level, id, title: `Level ${id}`, ...(extra.route ? {solution: decodeRouteCode(level, extra.route)} : {})});
+  const info = {};
+  return validateBoard({...level, id, title: `Level ${id}`, ...(extra.route ? {solution: decodeRouteCode(level, extra.route, info), optimal: info.optimal} : {})});
 });
 const OFFLINE = location.protocol === 'file:';
 const STORAGE_KEY = 'kunundrum.replay.v1';
@@ -270,7 +271,7 @@ document.addEventListener('visibilitychange', () => { if (persistTimer && docume
 function persist() {
   try {
     const records = getNotation();
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ board: encodeBoard(board), title: currentPresetId ? undefined : board.title, solution: currentPresetId ? undefined : board.solution, moves: records, at: cursor, selected, mode, settings, draft: $('solution-input').value }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ board: encodeBoard(board), title: currentPresetId ? undefined : board.title, solution: currentPresetId ? undefined : board.solution, optimal: currentPresetId ? undefined : board.optimal, moves: records, at: cursor, selected, mode, settings, draft: $('solution-input').value }));
     if (isComplete(state()) && currentPresetId) {
       const previous = bestScores[currentPresetId];
       if (!previous || state().score < previous.score || state().score === previous.score && state().moves < previous.moves) {
@@ -1010,13 +1011,23 @@ function shareLink(withRoute) {
   const hasRoute = withRoute && frames.length > 1;
   const {solution:_saved,...bareBoard} = board; // without a route, export no saved solution
   // A route travels inside the board code (K4.<board><route>), so a link with a route always carries the board.
-  const input=hasRoute?{board:bareBoard,moves:getNotation(),at:cursor}:OFFLINE||!currentPresetId?{board:bareBoard}:{levelId:currentPresetId};
+  const input=hasRoute?{board:bareBoard,moves:getNotation(),optimal:currentRouteOptimal(),at:cursor}:OFFLINE||!currentPresetId?{board:bareBoard}:{levelId:currentPresetId};
   // makeShareUrl only accepts http(s) bases, so over file:// build the hash with a placeholder base.
   return OFFLINE?location.href.split(/[?#]/)[0]+new URL(makeShareUrl('https://kunundrum.invalid/',input)).hash:makeShareUrl(location.href,input);
 }
 function shareCode(withRoute) {
   const code=encodeBoard(board); // an optional compact alphanumeric route follows the board code directly
-  return withRoute&&frames.length>1?code+encodeRoute(board,getNotation()):code;
+  return withRoute&&frames.length>1?code+encodeRoute(board,getNotation(),currentRouteOptimal()):code;
+}
+// The exported (played) route carries the "proven optimal" flag when the board has a proven optimal route and the played route finishes the board with the same score.
+function currentRouteOptimal() {
+  if (!board.optimal || frames.length < 2) return false;
+  const last = frames[frames.length - 1].state;
+  return isComplete(last) && last.score === bestKnownScore(board);
+}
+// An imported route flagged as proven optimal becomes the board's saved solution (stars, "New random"), provided it finishes the board.
+function withFlaggedRoute(next, route, info, prepared) {
+  return route && info.optimal && prepared && isComplete(prepared[prepared.length - 1].state) ? validateBoard({...next, solution: route, optimal: true}) : next;
 }
 function renderShare() {
   const canRoute=frames.length>1, withRoute=shareRoute&&canRoute, n=frames.length-1;
@@ -1042,21 +1053,22 @@ function importBoard() {
   const input=$('board-input').value.trim();
   try {
     if(!input)throw new Error('Paste a board code, a link or a JSON board first.');
-    let nextBoard,share,route;const problems=[];
+    let nextBoard,share,route;const problems=[],routeInfo={};
     if(/^(?:[a-z][a-z0-9+.-]*:\/\/|[?#])/i.test(input)) {
       const cut=input.search(/[?#]/); // only the query and hash matter, so links from file:// and any host work
       share=readShareUrl('https://kunundrum.invalid/'+(cut<0?'':input.slice(cut)));
       const extra={};
       nextBoard=share.boardCode?decodeBoard(share.boardCode,problems,extra):LEVELS.find(level=>level.id===share.levelId);
       if(!nextBoard)throw new Error('This link does not contain a recognized puzzle.');
-      if(extra.route&&!problems.length)route=decodeRouteCode(nextBoard,extra.route);
+      if(extra.route&&!problems.length)route=decodeRouteCode(nextBoard,extra.route,routeInfo);
     } else if(/^K\d+\./.test(input)) {
       const extra={}; // `K4.<board><route>`
       nextBoard=decodeBoard(input,problems,extra);
-      if(extra.route&&!problems.length)route=decodeRouteCode(nextBoard,extra.route);
+      if(extra.route&&!problems.length)route=decodeRouteCode(nextBoard,extra.route,routeInfo);
     } else nextBoard=decodeBoard(input,problems);
     if(problems.length){editInvalid(nextBoard,problems);clearLocation();$('board-dialog').close();return;}
     const prepared=route?buildReplay(nextBoard,route):undefined;
+    nextBoard=withFlaggedRoute(nextBoard,route,routeInfo,prepared);
     adoptBoard(nextBoard,prepared,share?.at||0);
     clearLocation();$('board-dialog').close();toast(`Loaded ${board.title}.`);
   }catch(error){showError('board-error',error.message);}
@@ -1290,11 +1302,11 @@ function boot() {
       const next=shared.boardCode?decodeBoard(shared.boardCode,problems,extra):shared.levelId?LEVELS.find(level=>level.id===shared.levelId):LEVELS[0];
       if(!next)throw new Error(`Unknown puzzle ${shared.levelId}. Choose one from the collection.`);
       if(problems.length){adoptBoard(LEVELS[0]);editInvalid(next,problems);return;}
-      const prepared=extra.route?buildReplay(next,decodeRouteCode(next,extra.route)):undefined;
-      adoptBoard(next,prepared,shared.at||0);
+      const routeInfo={},route=extra.route?decodeRouteCode(next,extra.route,routeInfo):undefined,prepared=route?buildReplay(next,route):undefined;
+      adoptBoard(withFlaggedRoute(next,route,routeInfo,prepared),prepared,shared.at||0);
     }else if(saved?.board){
       const next=decodeBoard(saved.board);if(typeof saved.title==='string'&&saved.title&&saved.title.length<=80)next.title=saved.title; // custom boards keep their title (the K4 code has none)
-      if(typeof saved.solution==='string'&&saved.solution.length<=10000)next.solution=saved.solution; // a generated board keeps its best known route (needed for stars)
+      if(typeof saved.solution==='string'&&saved.solution.length<=10000){next.solution=saved.solution;if(saved.optimal===true)next.optimal=true;} // a generated board keeps its best known route (needed for stars)
       const prepared=saved.moves?buildReplay(next,saved.moves):undefined;
       adoptBoard(next,prepared,Number.isInteger(saved.at)?saved.at:0);
       if(cursor===0&&state().balls.some(ball=>ball.id===saved.selected&&!ball.locked))selected=saved.selected;

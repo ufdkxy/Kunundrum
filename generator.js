@@ -445,7 +445,7 @@ const Generator = (() => {
       } catch (e) { solverError = e; await pause(); continue; }
       solverError = null;
       if (r) {
-        if (!best || r.moves > best.moves) best = { board: { ...canonical(board), solution: r.solution }, route: r.solution, moves: r.moves, tried };
+        if (!best || r.moves > best.moves) best = { board: { ...canonical(board), solution: r.solution, optimal: true }, route: r.solution, moves: r.moves, tried };
         if (r.moves >= minMoves) return { ...best, tried };
       }
       await pause();

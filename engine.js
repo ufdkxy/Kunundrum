@@ -240,6 +240,8 @@ function validateBoard(raw         , problems         , notes         )        {
     if (typeof source.solution !== "string" || source.solution.length > 10000) throw new Error("Solution must be a string of at most 10000 characters.");
     parseSolution(source.solution);
     board.solution = source.solution;
+    // The saved route is proven optimal (generator, catalog, or a flagged imported route). Meaningless without a route.
+    if (source.optimal === true) board.optimal = true;
   }
   return board;
 }

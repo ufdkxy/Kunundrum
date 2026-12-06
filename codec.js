@@ -12,11 +12,11 @@ const MAX_REPLAY_POSITION = 10_000;
 
 /** Compact route (binary move stream): varint number of moves; one byte choice mode; packed move
  * indices (ball index * 4 + direction, ceil(log2(ballCount*4)) bits each).
- * Choice mode 0: no rotating-arrow annotations. Choice mode 1: uint choice
- * count for each move, followed by 2-bit packed choices. All pads are zero.
+ * The mode byte is a bit field: bit 0 = rotating-arrow annotations (uint choice count for each move,
+ * followed by 2-bit packed choices), bit 1 = the route is flagged as proven optimal. All pads are zero.
  * A ball index is the ball's position in Core.unlockedBalls(state) (unlocked balls ordered by color R,G,B,Y, then y, then x) in the position before the move.
  */
-function compactSolution(board, notation) {
+function compactSolution(board, notation, optimal) {
   const tokens = parseSolution(notation);
   if (!tokens.length || tokens.length > 10000) throw new Error('Invalid compact route solution move count.');
   const directionIndex = 'udlr';
@@ -49,7 +49,7 @@ function compactSolution(board, notation) {
   }
   putUint(moves.length);
   const hasChoices=choices.some(a=>a.length);
-  out.push(hasChoices?1:0);
+  out.push((hasChoices?1:0)|(optimal?2:0));
   pushBits(moves,bitsPerMove);
   if(hasChoices) {
     for(const item of choices)putUint(item.length);
@@ -57,7 +57,7 @@ function compactSolution(board, notation) {
   }
   return new Uint8Array(out);
 }
-function expandSolution(board, bytes) {
+function expandSolution(board, bytes, info) {
   let offset=0;
   const readByte=()=>{if(offset>=bytes.length)throw new Error('Truncated compact route solution.');return bytes[offset++];};
   const readUint=()=>{let value=0,m=1;for(let i=0;i<8;i++){const b=readByte();value+=(b&127)*m;if(!Number.isSafeInteger(value))throw new Error('Invalid compact route move count.');if(!(b&128))return value;m*=128;}throw new Error('Invalid compact route integer.');};
@@ -82,12 +82,13 @@ function expandSolution(board, bytes) {
   };
   const count=readUint();
   if(!count||count>10000)throw new Error('Invalid compact route move count.');
-  const mode=readByte();if(mode>1)throw new Error('Unsupported compact route choice mode.');
+  const mode=readByte();if(mode>3)throw new Error('Unsupported compact route mode.');
+  if(info)info.optimal=!!(mode&2);
   const values=readBits(count,Math.ceil(Math.log2(board.balls.length*4)));
-  const counts=mode?Array.from({length:count},readUint):Array(count).fill(0);
+  const counts=mode&1?Array.from({length:count},readUint):Array(count).fill(0);
   const total=counts.reduce((a,b)=>a+b,0);
   if(total>10000)throw new Error('Too many rotating-arrow choices.');
-  const allChoices=mode?readBits(total,2):[];
+  const allChoices=mode&1?readBits(total,2):[];
   if(offset!==bytes.length)throw new Error('Unexpected compact route solution bytes.');
   let ci=0,state=createInitialState(board);
   const records=[];
@@ -434,7 +435,7 @@ function makeShareUrl(baseUrl        , input            )         {
   }
   if (input.board) {
     let code = encodeBoard(input.board);
-    if (input.moves !== undefined) { checkMoves(input.moves); code += encodeRoute(input.board, input.moves); } // the route rides inside the board code
+    if (input.moves !== undefined) { checkMoves(input.moves); code += encodeRoute(input.board, input.moves, input.optimal === true); } // the route rides inside the board code
     hash.set("board", code);
   } else if (input.moves !== undefined) throw new Error("A route needs its board in the link.");
   if (input.levelId !== undefined) url.searchParams.set("level", checkLevelId(input.levelId));
@@ -465,13 +466,13 @@ function fromBase62(text) {
   return result;
 }
 /** Alphanumeric compact route, appended directly to a K4 board code (`K4.<board><route>`, no separator). */
-function encodeRoute(board, notation) {
-  return toBase62(compactSolution(validateBoard(board), notation));
+function encodeRoute(board, notation, optimal) {
+  return toBase62(compactSolution(validateBoard(board), notation, optimal === true));
 }
-/** Decodes route text (as returned in `extra.route` by decodeBoard) into a route in text notation. */
-function decodeRouteCode(board, text) {
+/** Decodes route text (as returned in `extra.route` by decodeBoard) into a route in text notation. With an `info` object, info.optimal receives the route's "proven optimal" flag. */
+function decodeRouteCode(board, text, info) {
   if (typeof text !== 'string' || !text || text.length > MAX_ROUTE_CODE_LENGTH) throw new Error('Invalid route code.');
-  return expandSolution(validateBoard(board), fromBase62(text));
+  return expandSolution(validateBoard(board), fromBase62(text), info);
 }
 
 return {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShareUrl};
