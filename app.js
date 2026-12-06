@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.17.0'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.17.1'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -716,7 +716,7 @@ async function makeMove(id,direction) {
   showError('replay-error');
   let result;
   try {result=applyMoveAtPhase(state(),board,id,direction,clock.ticks%4);}catch(error){toast(error.message,true);return;}
-  if(result.kind!=='ok'){renderBoard();toast(result.message,true);return;}
+  if(result.kind!=='ok'){renderBoard();if(!isComplete(state()))toast(result.message,true);return;} // no failure toasts on a completed board
   const nextRecords = [...frames.slice(1,cursor+1).map(frame=>frame.record),result.record];
   if(formatSolution(nextRecords).length > MAX_ROUTE_CHARACTERS){renderBoard();toast('This route has reached the 10,000-character limit. Go back to an earlier move to start a new branch.',true);return;}
   busy=true;selected=id;
@@ -1136,7 +1136,7 @@ $('load-solution').addEventListener('click',()=>loadSolution($('solution-input')
 $('solution-input').addEventListener('input',()=>{if(isPlaying)return;showError('replay-error');updateResetControl();persist();});
 $('solution-input').addEventListener('keydown',event=>{if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();loadSolution(event.target.value);}});
 $('use-saved').addEventListener('click',()=>{const saved=importedRoute||board.solution;if(saved)loadSolution(saved);});
-$('copy-route').addEventListener('click',()=>{const text=getNotation();if(!text){toast('No moves to copy yet.');return;}copyText(text,'Route notation copied.');});
+$('copy-route').addEventListener('click',()=>{const text=getNotation(cursor===0?undefined:cursor);if(!text){toast('No moves to copy yet.');return;}copyText(text,'Route notation copied.');});
 $('move-history').addEventListener('click',event=>{if(busy||isPlaying)return;const target=event.target.closest('[data-jump]');if(target)goTo(Number(target.dataset.jump));});
 $('toggle-coords').addEventListener('click',()=>{settings.coordinates=!settings.coordinates;if(!busy)renderBoard();renderControls();persist();});
 $('toggle-trace').addEventListener('click',()=>{settings.trail=!settings.trail;if(!busy)renderBoard();renderControls();persist();});
