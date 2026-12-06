@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.14.0'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.15.0'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -241,7 +241,9 @@ function buildReplay(nextBoard, notation) {
   return result;
 }
 
-function adoptBoard(nextBoard, replayFrames, at = 0) {
+// The route that came with an imported board (K4.<board><route>): offered by "Use saved route" / Shift+S, never loaded into the move history on its own. Null for catalog, generated and edited boards.
+let importedRoute = null;
+function adoptBoard(nextBoard, replayFrames, at = 0, embeddedRoute = null) {
   // Validate the whole candidate before replacing the user's current run.
   const normalized = validateBoard(nextBoard);
   const code = encodeBoard(normalized);
@@ -256,6 +258,7 @@ function adoptBoard(nextBoard, replayFrames, at = 0) {
   selected = (cursor > 0 ? frames[cursor].record?.ballId : null) || state().balls.find(ball => !ball.locked)?.id || state().balls[0].id;
   mode = replayFrames ? 'replay' : 'manual';
   currentPresetId = preset;
+  importedRoute = preset ? null : embeddedRoute;
   showError('replay-error');
   document.title = `${board.title} · Kunundrum`;
   render();
@@ -271,7 +274,7 @@ document.addEventListener('visibilitychange', () => { if (persistTimer && docume
 function persist() {
   try {
     const records = getNotation();
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ board: encodeBoard(board), title: currentPresetId ? undefined : board.title, solution: currentPresetId ? undefined : board.solution, optimal: currentPresetId ? undefined : board.optimal, moves: records, at: cursor, selected, mode, settings, draft: $('solution-input').value }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ board: encodeBoard(board), title: currentPresetId ? undefined : board.title, solution: currentPresetId ? undefined : board.solution, optimal: currentPresetId ? undefined : board.optimal, imported: importedRoute || undefined, moves: records, at: cursor, selected, mode, settings, draft: $('solution-input').value }));
     if (isComplete(state()) && currentPresetId) {
       const previous = bestScores[currentPresetId];
       if (!previous || state().score < previous.score || state().score === previous.score && state().moves < previous.moves) {
@@ -552,6 +555,8 @@ function renderControls() {
   $('replay-speed').value=String(settings.speed);
   $('replay-badge').textContent=isPlaying?'PLAYING':frames.length>1?`${cursor} / ${frames.length-1}`:'';
   $('load-solution').disabled=playbackLocked;
+  $('use-saved').hidden=!importedRoute;
+  $('use-saved').disabled=playbackLocked;
   $('solution-input').disabled=isPlaying;
   for(const [id,on] of [['toggle-coords',settings.coordinates],['toggle-labels',settings.labels],['toggle-outline',settings.outline],['toggle-trace',settings.trail]]) {$(id).classList.toggle('active',on);$(id).setAttribute('aria-pressed',String(on));}
   renderHint();
@@ -1069,8 +1074,8 @@ function importBoard() {
     if(problems.length){editInvalid(nextBoard,problems);clearLocation();$('board-dialog').close();return;}
     const prepared=route?buildReplay(nextBoard,route):undefined;
     nextBoard=withFlaggedRoute(nextBoard,route,routeInfo,prepared);
-    adoptBoard(nextBoard,prepared,share?.at||0);
-    clearLocation();$('board-dialog').close();toast(`Loaded ${board.title}.`);
+    adoptBoard(nextBoard,undefined,0,route||null); // the route is offered by "Use saved route", not loaded into the history
+    clearLocation();$('board-dialog').close();toast(`Loaded ${board.title}.`+(route?' Click "Use saved route" to load its route.':''));
   }catch(error){showError('board-error',error.message);}
 }
 // A well-formed but invalid board opens in the editor (Play is gated by validation there);
@@ -1127,7 +1132,8 @@ $('replay-speed').addEventListener('change',event=>{settings.speed=Number(event.
 $('load-solution').addEventListener('click',()=>loadSolution($('solution-input').value));
 $('solution-input').addEventListener('input',()=>{if(isPlaying)return;showError('replay-error');updateResetControl();persist();});
 $('solution-input').addEventListener('keydown',event=>{if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();loadSolution(event.target.value);}});
-$('copy-route').addEventListener('click',()=>{const text=getNotation(cursor);if(!text){toast('No moves to copy yet.');return;}copyText(text,'Route notation copied.');});
+$('use-saved').addEventListener('click',()=>{if(importedRoute)loadSolution(importedRoute);});
+$('copy-route').addEventListener('click',()=>{const text=getNotation();if(!text){toast('No moves to copy yet.');return;}copyText(text,'Route notation copied.');});
 $('move-history').addEventListener('click',event=>{if(busy||isPlaying)return;const target=event.target.closest('[data-jump]');if(target)goTo(Number(target.dataset.jump));});
 $('toggle-coords').addEventListener('click',()=>{settings.coordinates=!settings.coordinates;if(!busy)renderBoard();renderControls();persist();});
 $('toggle-trace').addEventListener('click',()=>{settings.trail=!settings.trail;if(!busy)renderBoard();renderControls();persist();});
@@ -1196,7 +1202,7 @@ document.addEventListener('keydown',event=>{
   if(viewToggle){event.preventDefault();$(viewToggle).click();return;}
   // N = Next puzzle, P = Puzzles, S = Solver, only while the matching button is available. Shift+S = load the saved solution (a hidden shortcut, shown nowhere in the UI).
   const action=!event.ctrlKey&&!event.metaKey&&!event.altKey&&(!event.shiftKey&&{n:$('new-random')?'new-random':'next-puzzle',p:'open-levels',s:'open-solver'}[event.key.toLowerCase()]);
-  if(event.shiftKey&&event.key==='S'&&!event.ctrlKey&&!event.metaKey&&!event.altKey){if(board.solution&&!isPlaying&&!busy&&$('load-solution').offsetParent!==null){event.preventDefault();loadSolution(board.solution);}return;}
+  if(event.shiftKey&&event.key==='S'&&!event.ctrlKey&&!event.metaKey&&!event.altKey){const saved=importedRoute||board.solution;if(saved&&!isPlaying&&!busy&&$('load-solution').offsetParent!==null){event.preventDefault();loadSolution(saved);}return;}
   if(action){const button=$(action);if(button&&!button.disabled&&!isPlaying&&!busy&&button.offsetParent!==null){event.preventDefault();button.click();return;}}
   if(isPlaying)return;
   const key=event.key.toLowerCase();
@@ -1312,12 +1318,12 @@ function boot() {
       if(!next)throw new Error(`Unknown puzzle ${shared.levelId}. Choose one from the collection.`);
       if(problems.length){adoptBoard(LEVELS[0]);editInvalid(next,problems);return;}
       const routeInfo={},route=extra.route?decodeRouteCode(next,extra.route,routeInfo):undefined,prepared=route?buildReplay(next,route):undefined;
-      adoptBoard(withFlaggedRoute(next,route,routeInfo,prepared),prepared,shared.at||0);
+      adoptBoard(withFlaggedRoute(next,route,routeInfo,prepared),prepared,shared.at||0,route||null);
     }else if(saved?.board){
       const next=decodeBoard(saved.board);if(typeof saved.title==='string'&&saved.title&&saved.title.length<=80)next.title=saved.title; // custom boards keep their title (the K4 code has none)
       if(typeof saved.solution==='string'&&saved.solution.length<=10000){next.solution=saved.solution;if(saved.optimal===true)next.optimal=true;} // a generated board keeps its best known route (needed for stars)
       const prepared=saved.moves?buildReplay(next,saved.moves):undefined;
-      adoptBoard(next,prepared,Number.isInteger(saved.at)?saved.at:0);
+      adoptBoard(next,prepared,Number.isInteger(saved.at)?saved.at:0,typeof saved.imported==='string'&&saved.imported.length<=10000?saved.imported:null);
       if(cursor===0&&state().balls.some(ball=>ball.id===saved.selected&&!ball.locked))selected=saved.selected;
       mode=saved.mode==='replay'?'replay':'manual';
       if(typeof saved.draft==='string'&&saved.draft.length<=10000)$('solution-input').value=saved.draft;
