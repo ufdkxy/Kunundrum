@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.17.1'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.17.2'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -711,12 +711,12 @@ async function animatePath(id,path) {
 }
 
 async function makeMove(id,direction) {
-  if(busy||isPlaying)return;
+  if(busy||isPlaying||isComplete(state()))return; // a completed board has no movable balls: ignore the input (no re-render, no toast)
   if(cursor >= MAX_REPLAY_MOVES){toast('This route has reached the 2,000-move limit. Go back to an earlier move to start a new branch.',true);return;}
   showError('replay-error');
   let result;
   try {result=applyMoveAtPhase(state(),board,id,direction,clock.ticks%4);}catch(error){toast(error.message,true);return;}
-  if(result.kind!=='ok'){renderBoard();if(!isComplete(state()))toast(result.message,true);return;} // no failure toasts on a completed board
+  if(result.kind!=='ok'){renderBoard();toast(result.message,true);return;}
   const nextRecords = [...frames.slice(1,cursor+1).map(frame=>frame.record),result.record];
   if(formatSolution(nextRecords).length > MAX_ROUTE_CHARACTERS){renderBoard();toast('This route has reached the 10,000-character limit. Go back to an earlier move to start a new branch.',true);return;}
   busy=true;selected=id;
