@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.15.0'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.16.0'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -516,6 +516,7 @@ function renderMeta() {
   const finished=isComplete(state());
   const best=finished?bestKnownScore(board):null;
   const hasNext=finished&&!!nextLevel();
+  $('use-saved').hidden=!(importedRoute||(board.solution&&(finished||(currentPresetId&&bestScores[currentPresetId])))); // imported route, or the saved route of a completed board (a catalog board stays completed via the stored best score)
   const hasRandom=finished&&!currentPresetId&&!!board.solution; // a generated board (the only non-catalog board that carries a route)
   completed.innerHTML=finished?`${best===null?'Complete':starsHtml(starCount(state().score,best))}${hasNext?'<button class="next-puzzle" id="next-puzzle" type="button" title="Go to the next puzzle (N)">Next puzzle <span class="chev">›</span></button>':''}${hasRandom?`<button class="next-puzzle" id="new-random" type="button" title="Generate a new random board (N)"${generatingRandom?' disabled':''}>${generatingRandom?'Generating...':'New random <span class="chev">›</span>'}</button>`:''}`:'';
   completed.className=`completion-inline${isComplete(state())?' done':''}`;
@@ -555,7 +556,6 @@ function renderControls() {
   $('replay-speed').value=String(settings.speed);
   $('replay-badge').textContent=isPlaying?'PLAYING':frames.length>1?`${cursor} / ${frames.length-1}`:'';
   $('load-solution').disabled=playbackLocked;
-  $('use-saved').hidden=!importedRoute;
   $('use-saved').disabled=playbackLocked;
   $('solution-input').disabled=isPlaying;
   for(const [id,on] of [['toggle-coords',settings.coordinates],['toggle-labels',settings.labels],['toggle-outline',settings.outline],['toggle-trace',settings.trail]]) {$(id).classList.toggle('active',on);$(id).setAttribute('aria-pressed',String(on));}
@@ -1132,7 +1132,7 @@ $('replay-speed').addEventListener('change',event=>{settings.speed=Number(event.
 $('load-solution').addEventListener('click',()=>loadSolution($('solution-input').value));
 $('solution-input').addEventListener('input',()=>{if(isPlaying)return;showError('replay-error');updateResetControl();persist();});
 $('solution-input').addEventListener('keydown',event=>{if(event.key==='Enter'&&(event.ctrlKey||event.metaKey)){event.preventDefault();loadSolution(event.target.value);}});
-$('use-saved').addEventListener('click',()=>{if(importedRoute)loadSolution(importedRoute);});
+$('use-saved').addEventListener('click',()=>{const saved=importedRoute||board.solution;if(saved)loadSolution(saved);});
 $('copy-route').addEventListener('click',()=>{const text=getNotation();if(!text){toast('No moves to copy yet.');return;}copyText(text,'Route notation copied.');});
 $('move-history').addEventListener('click',event=>{if(busy||isPlaying)return;const target=event.target.closest('[data-jump]');if(target)goTo(Number(target.dataset.jump));});
 $('toggle-coords').addEventListener('click',()=>{settings.coordinates=!settings.coordinates;if(!busy)renderBoard();renderControls();persist();});
