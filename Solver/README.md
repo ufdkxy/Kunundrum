@@ -1,4 +1,4 @@
-# Kunundrum native C++ solver — prototype 0.19 (`SOLVER_VERSION` in `solver.cpp`, `kunsolve --version`; independent of the web app)
+# Kunundrum native C++ solver (`SOLVER_VERSION` in `solver.cpp`, `kunsolve --version`; independent of the web app)
 
 A dependency-free C++17 exact search engine for the **K4 Kunundrum board code** (see ../K4.md). The solver accepts a board code (or a file containing one), searches for the **lowest-score** solution (score = moves plus one-time hex bonuses and penalties; fewest moves among equal scores), checks the resulting path against its simulator, and exports a new K3 code with the solution embedded.
 
@@ -54,12 +54,13 @@ Options:
 - `--disk-dir DIR` / `--disk-buckets N` — bidirectional search only (v0.25; native build). The reverse set is built in RAM exactly as for `--split-depth` (`--reverse-depth R`, or a `--max-states`/`--max-memory` budget; 40% of it is used), while the FORWARD layers live on disk in `N` hash buckets (default 256): each layer is expanded by reading its bucket files and writing every successor to the candidate file of its bucket (meeting the reverse set on the way), then each bucket is deduplicated against all its earlier layers, one bucket table per thread. Only sequential file access, every state is expanded once (no overlap, unlike `--split-depth`). RAM = reverse set + `--threads` bucket tables (raise `N` if those get large); disk = about one packed key per forward state plus one layer of candidates (roughly 5-8 candidates per new state). The files are deleted afterwards. Use `--max-depth` for lower-bound proofs; a found route is rebuilt from the layer files. Cannot be combined with `--split-depth`.
 - `--max-depth N` — only consider solutions of at most N moves (N >= 1, default unlimited); see [Depth limit](#depth-limit-certifying-a-known-solution).
 - `--max-score N` — only consider routes with score at most N (default: no bound); see [Score limit](#score-limit).
+- `--no-groups` / `--group-cap N` — minimum-group routes (v0.28), see [below](#minimum-group-routes-v028). `--no-groups` prints the plain route instead; `--group-cap N` (default 10,000,000; 0 = unlimited) is the most states on optimal routes the pass handles before it gives up and prints the plain route.
 - `--json` — print the result as one JSON object (status, score, moves, solution, bounds, statistics, error) instead of text; the WebAssembly export returns the same object.
 - `--quiet` — hide per-depth progress; statistics and results still print.
 
 Outcomes/exit codes:
 
-- **OPTIMAL** (exit 0): accepted solution with the lowest possible score (fewest moves among equal scores), proved by exhaustive exploration. The output lists `Score:` and `Moves:`. The K3 output includes the solution.
+- **OPTIMAL** (exit 0): accepted solution with the lowest possible score (fewest moves among equal scores), proved by exhaustive exploration. The output lists `Score:`, `Moves:` and `Groups:` (see [Minimum-group routes](#minimum-group-routes-v028)). The K3 output includes the solution.
 - **UNSOLVABLE** (exit 3): entire reachable-state search exhausted without an accepted completion.
 - **INCONCLUSIVE** (exit 2): time, state or memory budget was exceeded; no optimality claim.
 - **SOLUTION FOUND (optimality not certified)** (exit 2): solution verified, but incomplete layers prevent an optimality guarantee.
@@ -140,6 +141,15 @@ This is an **exact**, not heuristic, algorithm when it terminates successfully. 
 - Level 9.9 (8 balls): closed on 2026-11-26 with `--disk-dir` (reverse depth in RAM, forward layers on disk): the optimum is **38 moves**. The exhaustive in-RAM searches stopped far earlier; the beam search finds 42 (see below).
 - Chapter 10: 10.8 optimal 28 with 812k states (`bidirectional`: 1.2M); 10.9 optimal 28 with 2.7M states in 6 s (`bidirectional`: 2.8M).
 
+## Minimum-group routes (v0.28)
+
+A **group** is a maximal run of consecutive moves by the same physical ball, the unit of the solution notation, so fewer groups means a shorter, more natural string. Among the routes of the optimal length the solver prints one with the **fewest groups** (`Groups:` in the output, `groups` in `--json`). It does this after the search, so the search itself is unchanged (no extra memory per state):
+
+1. The search certifies the optimal length D. The states that lie on some route of D moves form the *optimal-route graph*, layered by move count. Bidirectional search: every optimal route crosses from forward layer `fd` to reverse layer `rd` by one move; those bridges are enumerated and the graph is collected from them (backwards by predecessors, forwards by moves). Forward search: the finished positions are re-derived from the last complete layer and every layer is marked backwards, which costs one more expansion of the searched layers.
+2. On that graph a backward DP stores per node `h` (fewest groups of any remaining route, its first group counted whole) and a mask of the balls that can make the first move of such a route. Continuing with the ball that moved last is free and any other ball costs one group, so the groups still to pay after a move by ball `m` are `h - [m in mask]`; nothing else is needed. A forward walk then realizes the minimum.
+
+Applies to the in-RAM forward and bidirectional searches on boards without hexes (and up to 32 balls). Not applied to `--split-depth`, `--disk-dir`, beam search or boards with hexes; they print the plain route. If the optimal-route graph exceeds `--group-cap` states, or the time limit hits, the plain route is printed (a note goes to the log). `KUN_VERIFY_GROUPS=1` (tests) re-checks the DP against an exact computation over every (state, last mover) pair.
+
 ## Beam search (heuristic; certifies in special cases)
 
 `--algorithm beam` is for boards where the exact searches cannot finish (e.g. level 9.9: 8 balls, long corridors; a 300,000-state beam finds a 42-move route in about 45 s, while the optimum is 38). It is meant to **lower the upper bound**; the route is re-simulated by the solver before printing. **Certification (v0.17):** on boards without hexes the score is the move count, so as long as the beam width has never dropped a state the beam is a plain BFS; a route found in layer D is then proved optimal (`OPTIMAL`, exit 0) if no state was dropped while building layers 1..D-1 (state dedup uses a 64-bit hash, a collision probability of about 1e-6 at 10 million states). Otherwise the output is `SOLUTION FOUND (optimality not certified)` (exit 2), with `Lower bound: at least N moves` for the complete layers before the first drop. If the whole reachable space is enumerated without drops and no route exists, the result is `UNSOLVABLE`; with `--max-depth` and no drops the result is `NO SOLUTION WITHIN N MOVES`. Boards with hexes are never certified.
@@ -158,11 +168,14 @@ Node.js (optional, for independent cross-validation) is needed only for tests; t
 ```sh
 node tests/verify.js
 node tests/split.js
+node tests/groups.js
 ```
 
 `tests/verify.js` runs several real catalog levels and simple feature fixtures, decodes the native solver's exported K4 codes with the app's JavaScript codec, and replays every solution using the *original* JS `engine.js`.
 
 `tests/verify.js` also runs beam search on 1.7, 1.8, 2.2 (known optimal scores 3, 5, 9), 7.3 and 8.1 plus basic, rotating-arrow and switch fixtures: each route must replay in the JavaScript engine; on hexed levels and on 8.1 at width 20,000 the output must say "optimality not certified", while 6.6 at width 2,000,000 and the tiny fixtures must be certified `OPTIMAL`. `tests/mechanics.js` (called by `verify.js`) checks tunnels and rotating arrows on small hand-made boards against a brute-force BFS built on the JS engine (`Core.applyMoveAtPhase` over every phase): forward, bidirectional and beam must all return its optimum, and the routes must replay.
+
+`tests/groups.js` checks the minimum-group routes (known minima on eight levels, forward against bidirectional search, the exact self-check `KUN_VERIFY_GROUPS=1`, `--no-groups`, `--group-cap` fallback).
 
 `tests/split.js` checks the v0.24 predecessor fixes (24.1 and 8.6) and `--split-depth` against the plain bidirectional search on 10.8.
 
