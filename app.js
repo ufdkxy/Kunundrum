@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.12.1'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.12.2'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -184,7 +184,7 @@ let mode = 'manual';
 const clock = { ticks: 0 };
 const arrowAngle = (type, ticks) => type === 'flip' ? 180 * (ticks % 2) : (type === 'ccw' ? -90 : 90) * (ticks % 4);
 // Only the board and the previews currently drawn (the level list keeps just those near the screen) are turned.
-function updateArrows(root) { (root ? [root] : [$('board-stage'), ...($('level-cards').clientHeight ? livePreviews : [])]).forEach(r => r.querySelectorAll('.rotating-arrow').forEach(el => { el.style.transform = `rotate(${arrowAngle(el.dataset.type, clock.ticks)}deg)`; })); }
+function updateArrows(root) { (root ? [root] : [$('board-stage'), ...($('level-cards').clientHeight ? visiblePreviews : [])]).forEach(r => r.querySelectorAll('.rotating-arrow').forEach(el => { el.style.transform = `rotate(${arrowAngle(el.dataset.type, clock.ticks)}deg)`; })); }
 // Replay and jumps: wait (advance the clock) to the first phase from now on that fits the move's orientations.
 function syncClock(phases) {
   if (!phases || phases.includes(clock.ticks % 4)) return;
@@ -818,9 +818,7 @@ function ensurePreviewDefs() { // the defs every preview references: one copy pe
   }
   document.body.insertAdjacentHTML('beforeend', `<svg id="preview-defs" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">${defs}</svg>`);
 }
-// Previews are drawn only while near the visible part of the list and cleared again when far away, so the page
-// holds a few dozen live preview SVGs instead of 300 (every drawn element costs style/paint work while scrolling).
-const livePreviews = new Set(), previewMarkup = new Map();
+const previewMarkup = new Map();
 function fillPreview(el) {
   if (el.firstChild) return;
   const id = el.parentElement.dataset.level, level = levelById.get(id);
@@ -829,11 +827,11 @@ function fillPreview(el) {
   let markup = previewMarkup.get(id);
   if (!markup) previewMarkup.set(id, markup = renderSvg(level, createInitialState(level), {mini: true, sharedDefs: true}));
   el.innerHTML = markup;
-  livePreviews.add(el);
+  el.dataset.tick = clock.ticks;
   updateArrows(el); // the cached markup carries the arrow angle of the moment it was first drawn
 }
 function buildLevelCards() {
-  levelCardsBuilt = true; previewGeom = null; livePreviews.clear();
+  levelCardsBuilt = true; previewGeom = null; visiblePreviews = [];
   const byChapter = new Map();
   for (const level of LEVELS) {
     const a = levelParts(level.id)[0];
@@ -880,12 +878,31 @@ function previewItems(box) {
   }
   return previewGeom.items;
 }
-function updatePreviews(box) { // synchronous (a chapter jump never shows blank previews): draw near the viewport, clear far away
-  const top = box.scrollTop, bottom = top + box.clientHeight;
-  for (const {el, top: t, bottom: b} of previewItems(box)) {
-    if (b > top - 600 && t < bottom + 600) fillPreview(el);
-    else if (el.firstChild && (b < top - 1800 || t > bottom + 1800)) { el.textContent = ''; livePreviews.delete(el); }
+let previewTimer = 0, visiblePreviews = [];
+// What is on (or right next to) the screen is drawn synchronously, so a chapter jump never shows blanks. Everything
+// else is drawn in the background, nearest first, in small time-boxed slices: a fast fling (scrolled by the browser
+// far faster than this thread could draw on demand) then finds every preview already there.
+function updatePreviews(box) {
+  clearTimeout(previewTimer);
+  const top = box.scrollTop, bottom = top + box.clientHeight, NEAR = 300, BUDGET_MS = 5;
+  const todo = [];
+  visiblePreviews = [];
+  for (const item of previewItems(box)) {
+    const {el, top: t, bottom: b} = item;
+    if (b > top && t < bottom) visiblePreviews.push(el);
+    if (!el.firstChild) todo.push(item);
+    else if (b > top && t < bottom && el.dataset.tick !== String(clock.ticks)) { el.dataset.tick = clock.ticks; updateArrows(el); } // arrows are only turned while on screen
   }
+  if (!todo.length) return;
+  const dist = it => it.bottom < top ? top - it.bottom : it.top > bottom ? it.top - bottom : 0;
+  todo.sort((x, y) => dist(x) - dist(y));
+  const deadline = performance.now() + BUDGET_MS;
+  let n = 0;
+  for (const it of todo) {
+    if (dist(it) > NEAR && performance.now() > deadline) break;
+    fillPreview(it.el); n++;
+  }
+  if (n < todo.length) previewTimer = setTimeout(() => { if (box.clientHeight) updatePreviews(box); }, 40);
 }
 function updateChapterSpy() { // reads first (chapter highlight), then the previews are drawn/cleared: writing before reading forced a full layout every frame
   spyFrame = 0;
