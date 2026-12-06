@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.13.0'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.14.0'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -1260,6 +1260,15 @@ window.KunundrumHost = {
     const {solution:_s,...here}=boardAtCursor();info.position={code:encodeBoard(here),at:cursor,total:frames.length-1};
     if(frames.length>1){const s=frames[frames.length-1].state;if(isComplete(s))info.route={score:s.score,moves:frames.length-1};}
     return info;
+  },
+  // Solver dialog: the solver proved a route optimal. With `solution` null the current (played) route is meant. Becomes the board's saved optimal route (this session only for a catalog board; the catalog file is edited by hand).
+  markOptimal:(code,solution,score)=>{
+    const {solution:_s,optimal:_o,...bare}=board;
+    if(encodeBoard(bare)!==code)return false;
+    const text=solution??(frames.length>1?getNotation():null);if(!text)return false;
+    let last;try{last=buildReplay(board,text).at(-1).state;}catch{return false;}
+    if(!isComplete(last)||last.score!==score)return false;
+    board=validateBoard({...board,solution:text,optimal:true});persist();render();return true;
   },
   copy:(text,message)=>copyText(text,message),
   showReview:()=>openDialog('shot-dialog'),

@@ -75,11 +75,11 @@ function interpret(r, certifying) {
     const optimal = st === 'OPTIMAL';
     let note = saved ? (r.score < saved.score ? `Better than the current route (score ${saved.score}).` : r.score === saved.score ? 'Same score as the current route.' : `The current route scores ${saved.score}, which is better.`) : '';
     if (!optimal && r.lowerMoves) note += (note ? ' ' : '') + `No route shorter than ${r.lowerMoves} moves exists.`;
-    return { kind: optimal ? 'good' : 'warn', title: optimal ? 'Optimal solution found' : 'Solution found, not proven optimal', note };
+    return { kind: optimal ? 'good' : 'warn', title: optimal ? 'Optimal solution found' : 'Solution found, not proven optimal', note, mark: optimal ? 'solver' : null };
   }
   let m;
   if ((m = /SCORE <= (-?\d+)/.exec(st))) {
-    if (certifying && saved) return { kind: 'good', title: 'Current route certified optimal', note: `No route scores ${m[1]} or less, so the current route's score of ${saved.score} cannot be beaten.` };
+    if (certifying && saved) return { kind: 'good', title: 'Current route certified optimal', note: `No route scores ${m[1]} or less, so the current route's score of ${saved.score} cannot be beaten.`, mark: 'current' };
     return { kind: 'info', title: `No route scores ${m[1]} or less`, note: r.hasLowerScore ? `The best possible score is at least ${r.lowerScore}.` : '' };
   }
   if ((m = /WITHIN (\d+) MOVES/.exec(st))) return { kind: 'info', title: `No solution within ${m[1]} moves`, note: r.lowerMoves ? `The shortest solution needs at least ${r.lowerMoves} moves.` : '' };
@@ -88,6 +88,7 @@ function interpret(r, certifying) {
   return { kind: 'info', title: st || 'Finished', note: '' };
 }
 
+let lastStart = false; // the running solve was started on the initial position (only then can its result mark the board's route optimal)
 let lastCode = null; // the board code the running solve was started with (the route is replayed against it)
 function showResult(r, certifying) {
   const v = interpret(r, certifying);
@@ -97,6 +98,8 @@ function showResult(r, certifying) {
     if (!check.ok) { v.kind = 'bad'; v.title = 'The solver returned a route that does not replay'; v.note = 'Do not use it. ' + (check.error || ''); }
     else box = true;
   }
+  // A proven optimal route (the solver's own, or the current route after "Certify") is recorded on the board: it becomes the saved route and exports flag a matching played route.
+  if (v.mark && lastStart && v.kind !== 'bad' && host().markOptimal(lastCode, v.mark === 'solver' ? r.solution : null, v.mark === 'solver' ? r.score : lastRoute.score)) v.note += (v.note ? ' ' : '') + (v.mark === 'solver' ? 'Saved as the optimal route of this board.' : 'The current route is now marked optimal.') + ' Exports now carry the optimal flag.';
   $('solver-progress').hidden = true;
   $('solver-result').hidden = false;
   $('solver-verdict').textContent = v.title + (box ? `: ${r.moves} moves, score ${r.score}` : '');
@@ -113,6 +116,7 @@ async function run(certifying) {
   if (!info || parsed.error || (certifying && (!info.route || !isStart()))) return;
   const code = parsed.code;
   lastRoute = isStart() ? info.route : null; // the saved route only belongs to the initial position
+  lastStart = isStart();
   const token = ++runToken;
   $('solver-result').hidden = true;
   $('solver-progress').hidden = false;
