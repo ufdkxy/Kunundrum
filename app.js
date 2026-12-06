@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.16.0'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.17.0'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -243,6 +243,7 @@ function buildReplay(nextBoard, notation) {
 
 // The route that came with an imported board (K4.<board><route>): offered by "Use saved route" / Shift+S, never loaded into the move history on its own. Null for catalog, generated and edited boards.
 let importedRoute = null;
+let boardCompleted = false; // a generated board that has been completed keeps offering its saved route (catalog boards use the stored best score)
 function adoptBoard(nextBoard, replayFrames, at = 0, embeddedRoute = null) {
   // Validate the whole candidate before replacing the user's current run.
   const normalized = validateBoard(nextBoard);
@@ -259,6 +260,7 @@ function adoptBoard(nextBoard, replayFrames, at = 0, embeddedRoute = null) {
   mode = replayFrames ? 'replay' : 'manual';
   currentPresetId = preset;
   importedRoute = preset ? null : embeddedRoute;
+  boardCompleted = false;
   showError('replay-error');
   document.title = `${board.title} · Kunundrum`;
   render();
@@ -274,7 +276,7 @@ document.addEventListener('visibilitychange', () => { if (persistTimer && docume
 function persist() {
   try {
     const records = getNotation();
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ board: encodeBoard(board), title: currentPresetId ? undefined : board.title, solution: currentPresetId ? undefined : board.solution, optimal: currentPresetId ? undefined : board.optimal, imported: importedRoute || undefined, moves: records, at: cursor, selected, mode, settings, draft: $('solution-input').value }));
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ board: encodeBoard(board), title: currentPresetId ? undefined : board.title, solution: currentPresetId ? undefined : board.solution, optimal: currentPresetId ? undefined : board.optimal, imported: importedRoute || undefined, completed: boardCompleted || undefined, moves: records, at: cursor, selected, mode, settings, draft: $('solution-input').value }));
     if (isComplete(state()) && currentPresetId) {
       const previous = bestScores[currentPresetId];
       if (!previous || state().score < previous.score || state().score === previous.score && state().moves < previous.moves) {
@@ -516,7 +518,8 @@ function renderMeta() {
   const finished=isComplete(state());
   const best=finished?bestKnownScore(board):null;
   const hasNext=finished&&!!nextLevel();
-  $('use-saved').hidden=!(importedRoute||(board.solution&&(finished||(currentPresetId&&bestScores[currentPresetId])))); // imported route, or the saved route of a completed board (a catalog board stays completed via the stored best score)
+  if(finished)boardCompleted=true;
+  $('use-saved').hidden=!(importedRoute||(board.solution&&(boardCompleted||(currentPresetId&&bestScores[currentPresetId])))); // imported route, or the saved route of a completed board (a catalog board stays completed via the stored best score)
   const hasRandom=finished&&!currentPresetId&&!!board.solution; // a generated board (the only non-catalog board that carries a route)
   completed.innerHTML=finished?`${best===null?'Complete':starsHtml(starCount(state().score,best))}${hasNext?'<button class="next-puzzle" id="next-puzzle" type="button" title="Go to the next puzzle (N)">Next puzzle <span class="chev">›</span></button>':''}${hasRandom?`<button class="next-puzzle" id="new-random" type="button" title="Generate a new random board (N)"${generatingRandom?' disabled':''}>${generatingRandom?'Generating...':'New random <span class="chev">›</span>'}</button>`:''}`:'';
   completed.className=`completion-inline${isComplete(state())?' done':''}`;
@@ -1326,6 +1329,7 @@ function boot() {
       adoptBoard(next,prepared,Number.isInteger(saved.at)?saved.at:0,typeof saved.imported==='string'&&saved.imported.length<=10000?saved.imported:null);
       if(cursor===0&&state().balls.some(ball=>ball.id===saved.selected&&!ball.locked))selected=saved.selected;
       mode=saved.mode==='replay'?'replay':'manual';
+      if(saved.completed===true)boardCompleted=true;
       if(typeof saved.draft==='string'&&saved.draft.length<=10000)$('solution-input').value=saved.draft;
       render();
     }else adoptBoard(LEVELS[0]);
