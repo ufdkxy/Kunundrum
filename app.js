@@ -8,7 +8,7 @@ const {encodeBoard,decodeBoard,encodeRoute,decodeRouteCode,readShareUrl,makeShar
 
 const $ = id => document.getElementById(id);
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
-const APP_VERSION = '4.12.0'; // Single source of truth; the footer reads it.
+const APP_VERSION = '4.12.1'; // Single source of truth; the footer reads it.
 const versionLabel = document.getElementById('app-version');
 if (versionLabel) versionLabel.textContent = 'v' + APP_VERSION;
 const brandLink = document.querySelector('.brand');
@@ -183,7 +183,8 @@ let mode = 'manual';
 // move and resumes afterwards). A move uses the orientations shown at the moment it starts.
 const clock = { ticks: 0 };
 const arrowAngle = (type, ticks) => type === 'flip' ? 180 * (ticks % 2) : (type === 'ccw' ? -90 : 90) * (ticks % 4);
-function updateArrows() { document.querySelectorAll('.rotating-arrow').forEach(el => { el.style.transform = `rotate(${arrowAngle(el.dataset.type, clock.ticks)}deg)`; }); }
+// Only the board and the previews currently drawn (the level list keeps just those near the screen) are turned.
+function updateArrows(root) { (root ? [root] : [$('board-stage'), ...($('level-cards').clientHeight ? livePreviews : [])]).forEach(r => r.querySelectorAll('.rotating-arrow').forEach(el => { el.style.transform = `rotate(${arrowAngle(el.dataset.type, clock.ticks)}deg)`; })); }
 // Replay and jumps: wait (advance the clock) to the first phase from now on that fits the move's orientations.
 function syncClock(phases) {
   if (!phases || phases.includes(clock.ticks % 4)) return;
@@ -817,15 +818,22 @@ function ensurePreviewDefs() { // the defs every preview references: one copy pe
   }
   document.body.insertAdjacentHTML('beforeend', `<svg id="preview-defs" width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">${defs}</svg>`);
 }
+// Previews are drawn only while near the visible part of the list and cleared again when far away, so the page
+// holds a few dozen live preview SVGs instead of 300 (every drawn element costs style/paint work while scrolling).
+const livePreviews = new Set(), previewMarkup = new Map();
 function fillPreview(el) {
   if (el.firstChild) return;
-  const level = levelById.get(el.parentElement.dataset.level);
+  const id = el.parentElement.dataset.level, level = levelById.get(id);
   if (!level) return;
   ensurePreviewDefs();
-  el.innerHTML = renderSvg(level, createInitialState(level), {mini: true, sharedDefs: true});
+  let markup = previewMarkup.get(id);
+  if (!markup) previewMarkup.set(id, markup = renderSvg(level, createInitialState(level), {mini: true, sharedDefs: true}));
+  el.innerHTML = markup;
+  livePreviews.add(el);
+  updateArrows(el); // the cached markup carries the arrow angle of the moment it was first drawn
 }
 function buildLevelCards() {
-  levelCardsBuilt = true;
+  levelCardsBuilt = true; previewGeom = null; livePreviews.clear();
   const byChapter = new Map();
   for (const level of LEVELS) {
     const a = levelParts(level.id)[0];
@@ -861,30 +869,32 @@ function revealChapterButton() { // keep the active chapter button visible in th
     if (a.left < r.left || a.right > r.right) bar.scrollLeft = act.offsetLeft - bar.offsetLeft - (bar.clientWidth - act.offsetWidth) / 2;
   } else if (a.top < r.top || a.bottom > r.bottom) bar.scrollTop = act.offsetTop - bar.offsetTop - (bar.clientHeight - act.offsetHeight) / 2; // centre, so the previous chapter stays visible
 }
-function fillVisiblePreviews() { // synchronous, so a chapter jump never shows blank previews for a frame
-  const box = $('level-cards');
-  if (!box.clientHeight) return;
-  const b = box.getBoundingClientRect();
-  for (const el of box.querySelectorAll('.level-preview:empty')) {
-    const r = el.getBoundingClientRect();
-    if (r.bottom > b.top - 600 && r.top < b.bottom + 600) fillPreview(el);
+let previewGeom = null; // each preview's vertical extent inside the scroller, measured once (heights are fixed), so scrolling does no layout reads
+function previewItems(box) {
+  if (!previewGeom || previewGeom.width !== box.clientWidth) {
+    const base = box.getBoundingClientRect().top - box.scrollTop;
+    previewGeom = {width: box.clientWidth, items: [...box.querySelectorAll('.level-preview')].map(el => {
+      const r = el.getBoundingClientRect();
+      return {el, top: r.top - base, bottom: r.bottom - base};
+    })};
+  }
+  return previewGeom.items;
+}
+function updatePreviews(box) { // synchronous (a chapter jump never shows blank previews): draw near the viewport, clear far away
+  const top = box.scrollTop, bottom = top + box.clientHeight;
+  for (const {el, top: t, bottom: b} of previewItems(box)) {
+    if (b > top - 600 && t < bottom + 600) fillPreview(el);
+    else if (el.firstChild && (b < top - 1800 || t > bottom + 1800)) { el.textContent = ''; livePreviews.delete(el); }
   }
 }
-let idleFillTimer = 0;
-function fillRemainingPreviews() { // background: render the rest in small batches while idle, nearest chapters first
-  clearTimeout(idleFillTimer);
-  const here = levelParts(levelsSelected || currentPresetId || '1.1')[0];
-  const rest = [...$('level-cards').querySelectorAll('.level-preview:empty')]
-    .sort((x, y) => Math.abs(Number(x.closest('.level-chapter').dataset.chapter) - here) - Math.abs(Number(y.closest('.level-chapter').dataset.chapter) - here));
-  let i = 0;
-  const step = () => { for (let n = 0; n < 4 && i < rest.length; n++) fillPreview(rest[i++]); if (i < rest.length) idleFillTimer = setTimeout(step, 30); };
-  idleFillTimer = setTimeout(step, 200);
-}
-function updateChapterSpy() { // the active chapter is the last one whose heading has reached the middle of the list (unless a jump pinned it)
+function updateChapterSpy() { // reads first (chapter highlight), then the previews are drawn/cleared: writing before reading forced a full layout every frame
   spyFrame = 0;
   const box = $('level-cards');
   if (!box.clientHeight) return;
-  fillVisiblePreviews();
+  spyChapter(box);
+  updatePreviews(box);
+}
+function spyChapter(box) { // the active chapter is the last one whose heading has reached the middle of the list (unless a jump pinned it)
   levelsScroll = box.scrollTop;
   let current = null;
   if (chapterPin && Math.abs(box.scrollTop - chapterPin.top) < 2) current = chapterPin.chapter;
@@ -951,8 +961,8 @@ function openLevels() {
   const card = levelCardList().find(c => c.dataset.level === levelsSelected);
   if (levelsScroll == null) scrollToChapter(levelParts(levelsSelected)[0]);
   else { box.scrollTop = levelsScroll; chapterPin = null; updateChapterSpy(); selectCard(card, false); }
-  fillVisiblePreviews();
-  fillRemainingPreviews();
+  previewGeom = null; // re-measure once per opening
+  updatePreviews($('level-cards'));
 }
 function levelsKey(event) {
   if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
