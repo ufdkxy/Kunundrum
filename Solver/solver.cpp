@@ -85,6 +85,7 @@ struct Board{
    int cnt[5]={0,0,0,0,0};for(auto&t:teleports)cnt[t.color]++;
    for(int c=0;c<4;c++)if(cnt[c]>2||(cnt[c]==1&&cnt[4]!=1))throw runtime_error("invalid teleport pairing");
    if(cnt[4]>2)throw runtime_error("invalid teleport pairing");
+   if(cnt[4]==1&&count_if(cnt,cnt+4,[](int n){return n==1;})==0)throw runtime_error("invalid teleport pairing: a lone universal needs a single colored endpoint");
    int T=teleports.size();teleExit.assign(T,array<int,4>{-1,-1,-1,-1});
    for(int i=0;i<T;i++)for(int bc=0;bc<4;bc++){
     int mate=-1,mc=0,uni=-1,uc=0,spoke=-1,sc=0;
@@ -1316,6 +1317,20 @@ Board parseCode(string code){
  stable_sort(b.balls.begin(),b.balls.end(),[](const Ball&a,const Ball&z){return a.color!=z.color?a.color<z.color:a.p<z.p;});
  for(int i=0;i<(int)b.balls.size();i++){int count=0,k=0;for(int j=0;j<(int)b.balls.size();j++)if(b.balls[j].color==b.balls[i].color){count++;if(j<=i)k++;}b.balls[i].ordinal=k;b.balls[i].name=string(1,COLORS[b.balls[i].color])+(count==1?"":to_string(k));}
  {int gc[4]={0,0,0,0},bc[4]={0,0,0,0};for(int g:b.goals)gc[g/MAX_CELLS]++;for(const Ball&x:b.balls)bc[x.color]++;for(int c=0;c<4;c++)if(gc[c]!=bc[c])throw runtime_error(string("invalid K4 board code: need exactly one ")+COLORS[c]+" goal per "+COLORS[c]+" ball");} // v0.27: no extra goals
+ // K4 grid cells cannot overlap, but the separate balls section can encode invalid placements.
+ // Check these before creating a search state (same restrictions as browser Core.validateBoard).
+ {
+  vector<uint8_t> blocked(total,0),occupied(total,0),fixedWall(total,0);
+  for(int p:b.wall){blocked[p]=1;fixedWall[p]=1;}
+  for(const Gate&g:b.gates)if(g.active)blocked[g.p]=1;
+  for(const Ball&ball:b.balls){
+   if(blocked[ball.p])throw runtime_error("invalid K4 board code: a ball starts in a wall or active gate");
+   if(occupied[ball.p])throw runtime_error("invalid K4 board code: two balls start in the same cell");
+   occupied[ball.p]=1;
+  }
+  for(const Tunnel&t:b.tunnels)if(fixedWall[t.pa]||fixedWall[t.pb])
+   throw runtime_error("invalid K4 board code: a tunnel opening lies in a fixed wall");
+ }
  b.initialize();
  string again;try{again=codeK4(b);}catch(const exception&e){throw runtime_error(string("invalid K4 board code: ")+e.what());}
  if(again!=code)throw runtime_error("invalid K4 board code: not in canonical form");
@@ -1323,7 +1338,7 @@ Board parseCode(string code){
 }
 string readInput(const string& argument){ifstream f(argument,ios::binary);if(f.good()){string s((istreambuf_iterator<char>(f)),{});return trim(s);}return argument;}
 string catalogCode(const string& id,const string& filename){ifstream file(filename);if(!file)throw runtime_error("cannot open catalog: "+filename);string line;while(getline(file,line)){line=trim(line);string prefix=id+" = ";if(line.rfind(prefix,0)==0){string rest=trim(line.substr(prefix.size()));return rest.substr(0,rest.find_first_of(" \t"));}}throw runtime_error("level not found: "+id);}
-static const char* SOLVER_VERSION="0.28"; // Solver's own version, independent of the web app's APP_VERSION.
+static const char* SOLVER_VERSION="0.29"; // Solver's own version, independent of the web app's APP_VERSION.
 // ---- Core entry point (shared by the CLI and the WebAssembly build) ----
 struct Cli{Limits lim;string input,level,catalog="levels.js";bool version=false,help=false,json=false;};
 static const char* HELP_TEXT="Kunundrum exact C++ solver (K4)\nUsage: kunsolve BOARD_CODE_OR_FILE [--algorithm auto|forward|bidirectional|beam] [--beam-width N] [--beam-heuristic static|dynamic] [--seed N] [--split-depth P] [--reverse-depth R] [--disk-dir DIR] [--disk-buckets N] [--threads N] [--max-states N] [--seconds N] [--max-memory MB] [--max-depth N] [--max-score N] [--no-groups] [--group-cap N] [--quiet] [--version]\n       kunsolve --level ID [--catalog levels.js] [options]\nOutput: lowest-score route (fewest moves among equal scores; on hex-free boards also the fewest groups among those, see --group-cap), its score, move and group count, and its K4 board code.\nauto = bidirectional search when applicable (no hexes, equal goals/balls, at least 3 balls), else forward.\nbeam = heuristic: certifies optimality (exit 0) only on hex-free boards when no state was ever dropped by the beam width, otherwise an upper bound (exit 2).\n0 = unlimited for --max-states, --seconds and --max-memory (memory is then the real limit).\nExit codes: 0 optimal, 2 inconclusive, 3 exhausted/unsolvable, 4 no solution within --max-depth or --max-score (proved bound), 1 error.\n";

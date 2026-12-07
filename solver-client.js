@@ -9,7 +9,7 @@ function loadSource(url){
  if(window.KUNSOLVE_WORKER_SOURCE)return Promise.resolve(window.KUNSOLVE_WORKER_SOURCE);
  if(!sourcePromise)sourcePromise=new Promise((resolve,reject)=>{
   const s=document.createElement('script');s.src=url||SCRIPT_URL.replace(/[^/]*$/,'')+'kunsolve-bundle.js';
-  s.onload=()=>window.KUNSOLVE_WORKER_SOURCE?resolve(window.KUNSOLVE_WORKER_SOURCE):reject(new Error('solver bundle is empty'));
+  s.onload=()=>{if(window.KUNSOLVE_WORKER_SOURCE)resolve(window.KUNSOLVE_WORKER_SOURCE);else{sourcePromise=null;reject(new Error('solver bundle is empty'));}};
   s.onerror=()=>{sourcePromise=null;reject(new Error('could not load the solver (kunsolve-bundle.js)'));};
   document.head.appendChild(s);});
  return sourcePromise;}
@@ -42,6 +42,7 @@ function solve(code,options,onProgress){
     else if(m.type==='result'){settled=true;cleanup();resolve(Object.assign({heapMB:m.heapMB},m.result));}
     else if(m.type==='error'){settled=true;cleanup();reject(new Error(m.message));}};
    worker.onerror=ev=>{settled=true;cleanup();reject(new Error(ev.message||'the solver worker failed'));};
+   worker.onmessageerror=()=>{settled=true;cleanup();reject(new Error('could not decode the solver worker message'));};
    worker.postMessage({type:'solve',id:1,code:String(code),flags});
   }).catch(e=>{settled=true;cleanup();reject(e);});});
  const cancel=()=>{if(settled)return;settled=true;cleanup();const e=new Error('cancelled');e.cancelled=true;rejectFn(e);};

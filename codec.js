@@ -5,6 +5,7 @@ const { validateBoard,parseSolution,createResolver,unlockedBalls,createInitialSt
 
 /** A code identifies a board, independent of any later moves made on it. */
 const MAX_BOARD_CODE_LENGTH = 1_000;
+const MAX_JSON_LENGTH = 250_000; // JSON is verbose; compact K4 limits must not reject legitimate imports.
 const MAX_ROUTE_CODE_LENGTH = 20_000; // a route may follow the board code
 const MAX_MOVES_LENGTH = 10_000;
 const MAX_URL_LENGTH = 131_072;
@@ -303,8 +304,9 @@ function decodeK4(code, problems, extra) {
     s = s.slice(0, pos); code = K4_PREFIX + s;
   }
   if (pos !== s.length) fail('unexpected characters after the balls.');
-  const own = [], board = validateBoard(raw, problems ?? own);
-  if (!(problems ?? own).length) { // strict: only the canonical spelling is accepted
+  const own = [], errors = problems ?? own, board = validateBoard(raw, errors);
+  if (errors.length && !problems) fail(errors.join(' ')); // without a collector, invalid K4 input must throw
+  if (!errors.length) { // strict: only the canonical spelling is accepted
     let again;
     try { again = encodeK4(board); } catch (error) { fail(error.message.replace(/^K4: /, '')); }
     if (again !== code) fail('the code is not in canonical form.');
@@ -345,10 +347,13 @@ function decodeBoard(input        , problems         , extra)        {
     code = shared.boardCode;
   }
 
-  if (code.length > MAX_BOARD_CODE_LENGTH + (extra ? MAX_ROUTE_CODE_LENGTH : 0)) {
-    throw new Error("The board data is too large (maximum 1,000 characters).");
+  if (code.startsWith("{")) {
+    if (code.length > MAX_JSON_LENGTH) throw new Error("The JSON board is too large (maximum 250,000 characters).");
+    return parseJsonBoard(code, problems);
   }
-  if (code.startsWith("{")) return parseJsonBoard(code, problems);
+  if (code.length > MAX_BOARD_CODE_LENGTH + (extra ? MAX_ROUTE_CODE_LENGTH : 0)) {
+    throw new Error("The K4 board code is too large.");
+  }
   if (code.startsWith(K4_PREFIX)) return decodeK4(code, problems, extra);
   if (/^K\d+\./.test(code)) throw new Error('Unsupported board-code version; this player supports K4.');
   throw new Error('A board code must start with K4.');

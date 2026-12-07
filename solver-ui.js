@@ -78,9 +78,12 @@ function interpret(r, certifying) {
     return { kind: optimal ? 'good' : 'warn', title: optimal ? 'Optimal solution found' : 'Solution found, not proven optimal', note, mark: optimal ? 'solver' : null };
   }
   let m;
-  if ((m = /SCORE <= (-?\d+)/.exec(st))) {
-    if (certifying && saved) return { kind: 'good', title: 'Current route certified optimal', note: `No route scores ${m[1]} or less, so the current route's score of ${saved.score} cannot be beaten.`, mark: 'current' };
-    return { kind: 'info', title: `No route scores ${m[1]} or less`, note: r.hasLowerScore ? `The best possible score is at least ${r.lowerScore}.` : '' };
+  if ((m = /SCORE <= (-?\d+)(?: WITHIN (\d+) MOVES)?/.exec(st))) {
+    // A depth-limited score bound does not prove unrestricted optimality: a longer route may score less on hex boards.
+    const completeProof = r.exit === 4 && r.hasLowerScore === true && !m[2];
+    if (certifying && saved && completeProof) return { kind: 'good', title: 'Current route certified optimal', note: `No route scores ${m[1]} or less, so the current route's score of ${saved.score} cannot be beaten.`, mark: 'current' };
+    if (m[2]) return { kind: 'info', title: `No route scores ${m[1]} or less within ${m[2]} moves`, note: certifying ? 'This is only a depth-limited result; the current route has not been certified optimal.' : 'Longer routes may score less.' };
+    return { kind: 'info', title: `No route scores ${m[1]} or less`, note: completeProof ? `The best possible score is at least ${r.lowerScore}.` : 'No unrestricted optimality certificate was returned.' };
   }
   if ((m = /WITHIN (\d+) MOVES/.exec(st))) return { kind: 'info', title: `No solution within ${m[1]} moves`, note: r.lowerMoves ? `The shortest solution needs at least ${r.lowerMoves} moves.` : '' };
   if (st === 'UNSOLVABLE') return { kind: 'info', title: 'This board has no solution', note: '' };

@@ -136,7 +136,7 @@ function validateBoard(raw         , problems         , notes         )        {
     // One entry per endpoint: its own cell, color (R, G, B, Y or * = universal) and on/off state. Partners are derived (see teleportExit).
     const item = object(value, `Teleport ${i + 1}`);
     return { id: identifier(item.id, `Teleport ${i + 1} ID`, `teleport${i + 1}`), color: teleportColor(item.color, `Teleport ${i + 1} color`), ...point(item, `Teleport ${i + 1}`), active: boolean(item.active, `Teleport ${i + 1} active`, true) };
-  }).sort((a, b) => a.id.localeCompare(b.id, "en", { numeric: true }));
+  }).sort(rowOrder); // K4 teleport IDs and switch mappings follow lexicographic (y, x) cell order.
   const hexes = entries(source, "hexes").map((value, i) => {
     const item = object(value, `Hexagon ${i + 1}`);
     const valueNumber = integer(item.value, `Hexagon ${i + 1} value`, -20, 20);

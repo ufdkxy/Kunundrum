@@ -1,8 +1,8 @@
 # Kunundrum native C++ solver (`SOLVER_VERSION` in `solver.cpp`, `kunsolve --version`; independent of the web app)
 
-A dependency-free C++17 exact search engine for the **K4 Kunundrum board code** (see ../K4.md). The solver accepts a board code (or a file containing one), searches for the **lowest-score** solution (score = moves plus one-time hex bonuses and penalties; fewest moves among equal scores), checks the resulting path against its simulator, and exports a new K3 code with the solution embedded.
+A dependency-free C++17 exact search engine for the **K4 Kunundrum board code** (see ../K4.md). The solver accepts a board code (or a file containing one), searches for the **lowest-score** solution (score = moves plus one-time hex bonuses and penalties; fewest moves among equal scores), checks the resulting path against its simulator, and prints the K4 board code plus its solution in text notation (the board code itself contains no route).
 
-**This is a separate solver, not an update to the Replay Lab app.** The solver core is `solveBoard()` (board code + limits in, structured `Outcome` out, progress lines to a log stream); `main()` is a thin CLI wrapper. `make wasm` (see `wasm/README.md`) builds it with Emscripten and exports `kun_solve(code, flags)`; the worker and browser UI are **not included** yet.
+**The native solver is independent of the JavaScript game engine, but is integrated into the Replay Lab through WebAssembly.** The solver core is `solveBoard()` (board code + limits in, structured `Outcome` out, progress lines to a log stream); `main()` is a thin CLI wrapper. `make wasm` builds a single-file Emscripten module, and `wasm/bundle.js` builds the browser worker payload consumed by `solver-client.js` and `solver-ui.js`. Changes to `solver.cpp` require rebuilding native binaries and the browser bundle.
 
 ## Build
 
@@ -25,7 +25,7 @@ Windows with MinGW-w64:
 g++ -O3 -std=c++17 -DNDEBUG solver.cpp -o kunsolve.exe
 ```
 
-A prebuilt **Linux x86-64** `kunsolve-linux-x86_64` is included for convenience: a statically linked, stripped build of the current source (check with `./kunsolve-linux-x86_64 --version`; it runs on any x86-64 Linux without libstdc++ or glibc version concerns). Rebuild it with `make release` whenever `solver.cpp` changes. There is no prebuilt Windows executable in this archive.
+Native executables are **not committed**. Run `make` to build the development executable `kunsolve`; `make release` optionally builds `kunsolve-linux-x86_64`, a statically linked, stripped Linux x86-64 executable (useful for standalone distribution). Both are generated locally and ignored by Git. Run `make clean` to remove them. The browser uses the separately tracked `../kunsolve-bundle.js` WebAssembly bundle, not either native executable.
 
 ## Run
 
@@ -60,13 +60,13 @@ Options:
 
 Outcomes/exit codes:
 
-- **OPTIMAL** (exit 0): accepted solution with the lowest possible score (fewest moves among equal scores), proved by exhaustive exploration. The output lists `Score:`, `Moves:` and `Groups:` (see [Minimum-group routes](#minimum-group-routes-v028)). The K3 output includes the solution.
+- **OPTIMAL** (exit 0): accepted solution with the lowest possible score (fewest moves among equal scores), proved by exhaustive exploration. The output lists `Score:`, `Moves:` and `Groups:` (see [Minimum-group routes](#minimum-group-routes-v028)). The solution is printed separately from the K4 board code.
 - **UNSOLVABLE** (exit 3): entire reachable-state search exhausted without an accepted completion.
 - **INCONCLUSIVE** (exit 2): time, state or memory budget was exceeded; no optimality claim.
 - **SOLUTION FOUND (optimality not certified)** (exit 2): solution verified, but incomplete layers prevent an optimality guarantee.
 - **NO SOLUTION WITHIN N MOVES** (exit 4, only with `--max-depth N`): every sequence of at most N moves was covered and none is accepted, so the optimum is at least N+1 moves (or the board is unsolvable).
 - **NO SOLUTION WITH SCORE <= N** (exit 4, only with `--max-score N`): every route that could score N or less was covered and none finishes the board, so the optimal score is at least N+1 (or the board is unsolvable). It is never reported as UNSOLVABLE, because pruned states mean the whole space was not covered.
-- Beam search always ends with **SOLUTION FOUND (optimality not certified)** (exit 2) or **INCONCLUSIVE** (exit 2); it never proves anything.
+- Beam search is primarily heuristic; on hex-free boards it may certify an optimum if its search layers have not dropped states (see the beam section).
 - Invalid input or unsupported forced algorithm: exit 1.
 
 ## Depth limit: certifying a known solution
@@ -191,7 +191,7 @@ Tested on the following supplied catalog levels (times vary by machine):
 | 8.1 | 18 | Bidirectional BFS | ~ 10 s |
 | 10.8 | 28 | Bidirectional BFS (`--max-depth 27`) | ~ 25 s |
 
-With the default 3,000,000-state budget, **7.3** (16 hexagons, so forward BFS) and **10.9** are inconclusive; this is not a correctness failure, their search spaces are simply larger. 10.9 (like 10.8) certifies optimal at 28 with larger limits. As of 2026-11-26 two catalog levels still have no optimality proof for their embedded routes: **10.10** (107; proven >= 64) and **15.8** (29; proven >= 22); see STATUS.md section 3. Possible future work: a local optimizer for stored routes and a better disk search.
+With the default 3,000,000-state budget, **7.3** (16 hexagons, so forward BFS) and **10.9** are inconclusive; this is not a correctness failure, their search spaces are simply larger. 10.9 (like 10.8) certifies optimal at 28 with larger limits. As of 2026-12-06 only **10.10** still lacks an optimality proof for its embedded route; see STATUS.md section 3. Possible future work: a local optimizer for stored routes and a better disk search.
 
 ## WebAssembly direction
 
@@ -207,4 +207,4 @@ The C++17 search/state model deliberately has no external libraries. It can be c
 
 ### Existing solutions as test inputs
 
-Solutions supplied by a user are useful as **upper bounds** for branch-and-bound/heuristic search, and especially as 300 realistic regression fixtures to test move generation, switches, and output validity. A plain forward BFS already explores by increasing depth, so an incumbent doesn't automatically speed it up, but it can constrain depth in A*/IDA* or meet-in-the-middle variants. A supplied solution's length can be used with `--max-depth` (see above); the solver does not read the stored solution of a K3 code by itself yet.
+Solutions supplied by a user are useful as **upper bounds** for branch-and-bound/heuristic search, and especially as 300 realistic regression fixtures to test move generation, switches, and output validity. A plain forward BFS already explores by increasing depth, so an incumbent doesn't automatically speed it up, but it can constrain depth in A*/IDA* or meet-in-the-middle variants. A supplied solution's length can be used with `--max-depth` (see above); the solver ignores any compact saved route appended to a K4 board code.

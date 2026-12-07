@@ -55,5 +55,15 @@ const root=path.join(__dirname,'..','..');
  // 6. editing disables the button
  await page.click('#edit-mode-button');assert(await page.isDisabled('#open-solver'),'solver button should be disabled while editing');
  await page.click('#edit-mode-button');assert(await page.isEnabled('#open-solver'));
+ // 7. Certify must not treat a depth-limited score bound as a global optimality proof.
+ await open('1.8',true);
+ await page.fill('#solver-max-depth','2');
+ await page.click('#solver-certify');
+ await page.waitForSelector('#solver-result:not([hidden])',{timeout:60000});
+ const limited=await text('#solver-verdict'),limitedNote=await text('#solver-note');
+ assert(/within 2 moves/i.test(limited),limited);
+ assert(/not been certified optimal/i.test(limitedNote),limitedNote);
+ assert(!/Current route certified optimal/i.test(limited),limited);
+ await page.keyboard.press('Escape');
  assert.deepStrictEqual(errors,[],'page errors: '+errors.join(' | '));
  console.log('ui-test: all checks pass');await browser.close();})().catch(e=>{console.log('FAIL',e.message);process.exit(1);});
