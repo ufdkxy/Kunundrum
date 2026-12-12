@@ -23,6 +23,8 @@ function buildFlags(o){
  num('seconds','--seconds',{int:false,min:0,max:86400});num('maxStates','--max-states',{min:0});num('maxMemoryMB','--max-memory',{min:1,max:4096});
  num('maxDepth','--max-depth',{min:1,max:100000});num('maxScore','--max-score',{min:-1e12,max:1e12});
  num('beamWidth','--beam-width',{min:1});num('seed','--seed',{min:0});
+ if(o.noGroups===true)f.push('--no-groups');
+ if(o.difficulty===true)f.push('--difficulty');
  return f.join(' ');}
 // Solver progress lines ("forward depth 5 visited 1234 elapsed 0.8s", "beam depth 7 kept 20000 ...") -> {line, depth, fwdDepth, revDepth, states, elapsed}
 function parseProgress(line){const d=/\bdepth (\d+)/g;let depth=null,m;while((m=d.exec(line)))depth=Math.max(depth||0,+m[1]);
@@ -36,6 +38,8 @@ function solve(code,options,onProgress){
   try{flags=buildFlags(options||{});}catch(e){settled=true;reject(e);return;}
   loadSource().then(src=>{if(settled)return;
    const v=parseFloat(window.KUNSOLVE_VERSION||'');if(v<0.20){settled=true;reject(new Error('The solver bundle (v'+window.KUNSOLVE_VERSION+') still reads K3 boards. Rebuild it with node Solver/wasm/build.js (solver v0.20 or later).'));return;}
+   // v0.29 and older bundles do not know --difficulty; generator uses a replay-based estimate instead.
+   if(v<0.30&&options?.difficulty)flags=buildFlags({...options,difficulty:false});
    url=URL.createObjectURL(new Blob([src],{type:'text/javascript'}));worker=new Worker(url);
    worker.onmessage=ev=>{const m=ev.data;
     if(m.type==='progress'){if(onProgress)onProgress(parseProgress(m.line));}

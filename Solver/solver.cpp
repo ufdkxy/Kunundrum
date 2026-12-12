@@ -1,5 +1,6 @@
 // Kunundrum native exact solver. C++17; no dependencies. K4 board codes.
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <chrono>
 #include <climits>
@@ -237,8 +238,8 @@ void successors(const Board&b,const State&s,Stats&stats,const function<void(Tran
   }
  }
 }
-struct SearchResult{bool solved=false,exhaustive=false,boundProved=false;vector<Move> path;uint64_t states=0,transitions=0,bytes=0;int depth=0;int provenMoves=0;/* balanced search: complete layers prove that no route of at most this many moves exists */string algorithm;};
-struct Limits{uint64_t maxStates=3000000;/* UINT64_MAX = unlimited */uint64_t maxBytes=0;/* 0 = unlimited */double seconds=60;/* 0 = unlimited */int maxDepth=0;/* 0 = unlimited */bool scoreCap=false;long long maxScore=0;/* --max-score: only routes with score <= maxScore matter */bool verbose=true;string algorithm="auto";bool beamDynamic=false;size_t beamWidth=200000;int threads=0;/* worker threads for the exact searches; 0 = all cores (the WebAssembly build always uses 1) */uint64_t seed=1;/* --algorithm beam: states kept per layer, tie-break seed */int splitDepth=0;/* --split-depth P: bidirectional search with a shared reverse set and one forward search per state at depth P (0 = off) */int diskBuckets=256;/* --disk-buckets */string diskDir;/* --disk-dir DIR: forward layers on disk */int reverseDepth=0;/* --reverse-depth R: depth of the shared reverse set (0 = grow to about 40% of the budget) */bool minGroups=true;/* --no-groups turns the minimum-group pass off */size_t groupCap=10000000;/* --group-cap N: most states on optimal routes the minimum-group pass handles (0 = unlimited) */};
+struct SearchResult{bool solved=false,exhaustive=false,boundProved=false,groupsOptimal=false;double decisionDensity=-1;vector<Move> path;uint64_t states=0,transitions=0,bytes=0;int depth=0;int provenMoves=0;/* balanced search: complete layers prove that no route of at most this many moves exists */string algorithm;};
+struct Limits{uint64_t maxStates=3000000;/* UINT64_MAX = unlimited */uint64_t maxBytes=0;/* 0 = unlimited */double seconds=60;/* 0 = unlimited */int maxDepth=0;/* 0 = unlimited */bool scoreCap=false;long long maxScore=0;/* --max-score: only routes with score <= maxScore matter */bool verbose=true;string algorithm="auto";bool beamDynamic=false;size_t beamWidth=200000;int threads=0;/* worker threads for the exact searches; 0 = all cores (the WebAssembly build always uses 1) */uint64_t seed=1;/* --algorithm beam: states kept per layer, tie-break seed */int splitDepth=0;/* --split-depth P: bidirectional search with a shared reverse set and one forward search per state at depth P (0 = off) */int diskBuckets=256;/* --disk-buckets */string diskDir;/* --disk-dir DIR: forward layers on disk */int reverseDepth=0;/* --reverse-depth R: depth of the shared reverse set (0 = grow to about 40% of the budget) */bool difficulty=false;/* --difficulty measures decision density on the complete optimal-route graph */bool minGroups=true;/* --no-groups turns the minimum-group pass off */size_t groupCap=10000000;/* --group-cap N: most states on optimal routes the minimum-group pass handles (0 = unlimited) */};
 static ostream* g_log=&cerr; // progress/diagnostic stream: stderr for the CLI, a callback stream in the WebAssembly build
 #define LOG (*g_log)
 using Clock=chrono::steady_clock;
@@ -313,6 +314,26 @@ template<class F> void parallelRange(size_t n,int threads,F f){
 // Index of ball i of state n in the canonical (packed) order: balls sorted by color, then by cell.
 static int canonIdx(const Board&b,const State&n,int i){const int c=b.balls[i].color;int first=-1,r=0;for(int j=0;j<b.n;j++)if(b.balls[j].color==c){if(first<0)first=j;if(n.p[j]<n.p[i])r++;}return first+r;}
 typedef function<void(const State&,const function<void(const State&,int,const Move&)>&)> GSucc; // successors of a state: emit(next, mover index in the parent, move)
+// Average log2(a/b) along a uniformly chosen optimal successor at each step.
+// Count distinct packed successor states, not move/phase aliases. Missing data is -1.
+static double decisionDensity(const Packer&pk,const vector<GLayer>&L,const GSucc&succ,ClockLimit&timer){
+ const int D=(int)L.size()-1;const size_t K=pk.K;
+ if(D<=0||L[0].size()!=1)return -1;
+ vector<double> next(L[D].size(),0);vector<uint8_t> kb(K);State st;
+ for(int k=D-1;k>=0;k--){vector<double> cur(L[k].size());
+  for(size_t x=0;x<L[k].size();x++){
+   if((x&255)==0&&timer.expired())return -1;
+   pk.unpack(L[k].key(x),st);vector<string> dest;
+   succ(st,[&](const State&nx,int,const Move&){pk.pack(nx,kb.data());dest.emplace_back((const char*)kb.data(),K);});
+   sort(dest.begin(),dest.end());dest.erase(unique(dest.begin(),dest.end()),dest.end());
+   size_t good=0;double sum=0;
+   for(const auto&d:dest){const long j=L[k+1].find((const uint8_t*)d.data());if(j>=0){good++;sum+=next[(size_t)j];}}
+   if(!good)return -1;
+   cur[x]=log2(double(dest.size())/double(good))+sum/good;
+  }next=std::move(cur);
+ }
+ return next[0]/D;
+}
 // Backward DP over the layers L[0..D] (L[0] = the start state, L[D] = the finished positions), then a forward walk that realizes the minimum. False if the time limit hit.
 static bool minGroupRoute(const Board&b,const Packer&pk,vector<GLayer>&L,const GSucc&succ,int threads,ClockLimit&timer,vector<Move>&route,int&groups){
  const int D=(int)L.size()-1;const size_t K=pk.K;
@@ -368,7 +389,7 @@ static bool groupSelfCheck(){const char*v=getenv("KUN_VERIFY_GROUPS");return v&&
 // Forward-search variant (no hexes): `st` holds the complete layers 0..D-1 of a breadth-first search that found a route of D moves. The finished positions are
 // re-derived from layer D-1, then every layer is marked backwards (a state is good when a move leads to a good state one layer up), which costs one more
 // expansion of the searched layers and one byte per state.
-static bool groupRouteForward(const Board&b,const Limits&lim,ClockLimit&timer,const Packer&pk,const Store&st,int D,vector<Move>&route,int&groups){
+static bool groupRouteForward(const Board&b,const Limits&lim,ClockLimit&timer,const Packer&pk,const Store&st,int D,vector<Move>&route,int&groups,double&density){
  const size_t K=pk.K,cap=lim.groupCap?lim.groupCap:SIZE_MAX;const int th=lim.threads;
  if(D<2||b.n>32||(int)st.bounds.size()<D+1)return false;
  GSucc succ=[&](const State&s,const function<void(const State&,int,const Move&)>&emit){Stats stt;successors(b,s,stt,[&](Transition&& t){int i=0;while(i<b.n&&s.p[i]!=t.m.source)i++;emit(t.s,i,t.m);});};
@@ -393,6 +414,7 @@ static bool groupRouteForward(const Board&b,const Limits&lim,ClockLimit&timer,co
  }
  if(lim.verbose)LOG<<"minimum-group pass: "<<total<<" states on optimal routes (of "<<st.bounds[D]<<" searched) elapsed "<<timer.elapsed()<<"s\n";
  if(!minGroupRoute(b,pk,L,succ,th,timer,route,groups)){LOG<<"minimum-group pass abandoned: time limit\n";return false;}
+ if(lim.difficulty)try{density=decisionDensity(pk,L,succ,timer);}catch(const bad_alloc&){/* preserve the optimal route */}
  if(groupSelfCheck())verifyGroupDP(b,pk,L,succ);
  return true;
 }
@@ -470,7 +492,7 @@ SearchResult forwardBFS(const Board&b,const Limits&lim,ClockLimit&timer,const Pa
   out.exhaustive=!byScore?true:covered&&(!depthCut||(long long)lim.maxDepth+1+negAll>=best);
   out.depth=store.depthOf(found);
   vector<Move> gp;int gg=0;
-  if(!byScore&&lim.minGroups&&out.depth>=2&&groupRouteForward(b,lim,timer,pk,store,out.depth,gp,gg))out.path=std::move(gp);else out.path=rebuildForward(b,store,pk,found);
+  if(!byScore&&lim.minGroups&&out.depth>=2&&groupRouteForward(b,lim,timer,pk,store,out.depth,gp,gg,out.decisionDensity)){out.path=std::move(gp);out.groupsOptimal=true;}else out.path=rebuildForward(b,store,pk,found);
  }else{out.exhaustive=covered&&!depthCut&&!lim.scoreCap;out.boundProved=covered&&(depthCut||lim.scoreCap);} // with --max-score pruned states mean no UNSOLVABLE claim, only 'no route within the bound'
  return out;
 }
@@ -979,13 +1001,14 @@ SearchResult bidirectional(const Board&b,const Limits&lim,ClockLimit&timer,const
   if(lim.verbose)LOG<<"minimum-group pass: "<<total<<" states on optimal routes (of "<<fwd.size()+rev.size()<<" searched) elapsed "<<timer.elapsed()<<"s\n";
   GSucc succ=[&](const State&s,const function<void(const State&,int,const Move&)>&emit){fastSuccessors(b,s,emit);};
   if(!minGroupRoute(b,pk,L,succ,th,timer,route,groups)){LOG<<"minimum-group pass abandoned: time limit\n";return false;}
+  if(lim.difficulty)try{out.decisionDensity=decisionDensity(pk,L,succ,timer);}catch(const bad_alloc&){/* preserve the optimal route */}
   if(groupSelfCheck())verifyGroupDP(b,pk,L,succ);
   return true;
  };
  if(best!=INT32_MAX&&best<=D){
   out.solved=true;out.depth=best;out.exhaustive=certified||exhausted;vector<Move> before,after;
   vector<Move> gp;int gg=0;
-  if(certified&&!exhausted&&lim.minGroups&&b.n<=32&&best>=2&&best==fd+rd+1&&groupRouteBi(gp,gg))out.path=std::move(gp);
+  if(certified&&!exhausted&&lim.minGroups&&b.n<=32&&best>=2&&best==fd+rd+1&&groupRouteBi(gp,gg)){out.path=std::move(gp);out.groupsOptimal=true;}
   else{
   if(lim.verbose)LOG<<"rebuilding route elapsed "<<timer.elapsed()<<"s\n";
   before=rebuildForwardFast(fwd,fMeet);after=rebuildReverse(b,rev,pk,rMeet);
@@ -1338,10 +1361,10 @@ Board parseCode(string code){
 }
 string readInput(const string& argument){ifstream f(argument,ios::binary);if(f.good()){string s((istreambuf_iterator<char>(f)),{});return trim(s);}return argument;}
 string catalogCode(const string& id,const string& filename){ifstream file(filename);if(!file)throw runtime_error("cannot open catalog: "+filename);string line;while(getline(file,line)){line=trim(line);string prefix=id+" = ";if(line.rfind(prefix,0)==0){string rest=trim(line.substr(prefix.size()));return rest.substr(0,rest.find_first_of(" \t"));}}throw runtime_error("level not found: "+id);}
-static const char* SOLVER_VERSION="0.29"; // Solver's own version, independent of the web app's APP_VERSION.
+static const char* SOLVER_VERSION="0.30"; // Solver's own version, independent of the web app's APP_VERSION.
 // ---- Core entry point (shared by the CLI and the WebAssembly build) ----
 struct Cli{Limits lim;string input,level,catalog="levels.js";bool version=false,help=false,json=false;};
-static const char* HELP_TEXT="Kunundrum exact C++ solver (K4)\nUsage: kunsolve BOARD_CODE_OR_FILE [--algorithm auto|forward|bidirectional|beam] [--beam-width N] [--beam-heuristic static|dynamic] [--seed N] [--split-depth P] [--reverse-depth R] [--disk-dir DIR] [--disk-buckets N] [--threads N] [--max-states N] [--seconds N] [--max-memory MB] [--max-depth N] [--max-score N] [--no-groups] [--group-cap N] [--quiet] [--version]\n       kunsolve --level ID [--catalog levels.js] [options]\nOutput: lowest-score route (fewest moves among equal scores; on hex-free boards also the fewest groups among those, see --group-cap), its score, move and group count, and its K4 board code.\nauto = bidirectional search when applicable (no hexes, equal goals/balls, at least 3 balls), else forward.\nbeam = heuristic: certifies optimality (exit 0) only on hex-free boards when no state was ever dropped by the beam width, otherwise an upper bound (exit 2).\n0 = unlimited for --max-states, --seconds and --max-memory (memory is then the real limit).\nExit codes: 0 optimal, 2 inconclusive, 3 exhausted/unsolvable, 4 no solution within --max-depth or --max-score (proved bound), 1 error.\n";
+static const char* HELP_TEXT="Kunundrum exact C++ solver (K4)\nUsage: kunsolve BOARD_CODE_OR_FILE [--algorithm auto|forward|bidirectional|beam] [--beam-width N] [--beam-heuristic static|dynamic] [--seed N] [--split-depth P] [--reverse-depth R] [--disk-dir DIR] [--disk-buckets N] [--threads N] [--max-states N] [--seconds N] [--max-memory MB] [--max-depth N] [--max-score N] [--no-groups] [--group-cap N] [--difficulty] [--quiet] [--version]\n       kunsolve --level ID [--catalog levels.js] [options]\nOutput: lowest-score route (fewest moves among equal scores; on hex-free boards also the fewest groups among those, see --group-cap), its score, move and group count, and its K4 board code.\nauto = bidirectional search when applicable (no hexes, equal goals/balls, at least 3 balls), else forward.\nbeam = heuristic: certifies optimality (exit 0) only on hex-free boards when no state was ever dropped by the beam width, otherwise an upper bound (exit 2).\n0 = unlimited for --max-states, --seconds and --max-memory (memory is then the real limit).\nExit codes: 0 optimal, 2 inconclusive, 3 exhausted/unsolvable, 4 no solution within --max-depth or --max-score (proved bound), 1 error.\n";
 // Same flags as the command line; the WebAssembly export passes its options as a flag string.
 static Cli parseArgs(const vector<string>&args){
  Cli c;Limits&lim=c.lim;string&input=c.input,&level=c.level,&catalog=c.catalog;
@@ -1349,13 +1372,13 @@ static Cli parseArgs(const vector<string>&args){
   if(a=="--version"){c.version=true;return c;}
   if(a=="--help"||a=="-h"){c.help=true;return c;}
   if(a=="--json"){c.json=true;continue;}
-   else if(a=="--level")level=value();else if(a=="--catalog")catalog=value();else if(a=="--algorithm")lim.algorithm=value();else if(a=="--max-states"){lim.maxStates=stoull(value());if(lim.maxStates==0)lim.maxStates=UINT64_MAX;}else if(a=="--threads"){lim.threads=stoi(value());if(lim.threads<0)throw runtime_error("--threads must be >= 0");}else if(a=="--max-memory"){lim.maxBytes=stoull(value())<<20;}else if(a=="--seconds")lim.seconds=stod(value());else if(a=="--max-score"){lim.maxScore=stoll(value());lim.scoreCap=true;if(lim.maxScore<-1000000000000LL||lim.maxScore>1000000000000LL)throw runtime_error("--max-score out of range");}else if(a=="--max-depth"){lim.maxDepth=stoi(value());if(lim.maxDepth<1)throw runtime_error("--max-depth must be at least 1");}else if(a=="--beam-width"){lim.beamWidth=stoull(value());if(lim.beamWidth<1)throw runtime_error("--beam-width must be at least 1");}else if(a=="--beam-heuristic"){string v=value();if(v!="static"&&v!="dynamic")throw runtime_error("--beam-heuristic must be static or dynamic");lim.beamDynamic=v=="dynamic";}else if(a=="--seed")lim.seed=stoull(value());else if(a=="--disk-dir")lim.diskDir=value();else if(a=="--disk-buckets"){lim.diskBuckets=stoi(value());if(lim.diskBuckets<1||lim.diskBuckets>65536)throw runtime_error("--disk-buckets must be between 1 and 65536");}else if(a=="--split-depth"){lim.splitDepth=stoi(value());if(lim.splitDepth<0||lim.splitDepth>64)throw runtime_error("--split-depth must be between 0 and 64");}else if(a=="--reverse-depth"){lim.reverseDepth=stoi(value());if(lim.reverseDepth<0)throw runtime_error("--reverse-depth must be >= 0");}else if(a=="--quiet")lim.verbose=false;else if(a=="--no-groups")lim.minGroups=false;else if(a=="--group-cap")lim.groupCap=(size_t)stoull(value());else if(a.rfind("--",0)==0)throw runtime_error("unknown option: "+a);else if(input.empty())input=a;else throw runtime_error("unexpected argument: "+a);
+   else if(a=="--level")level=value();else if(a=="--catalog")catalog=value();else if(a=="--algorithm")lim.algorithm=value();else if(a=="--max-states"){lim.maxStates=stoull(value());if(lim.maxStates==0)lim.maxStates=UINT64_MAX;}else if(a=="--threads"){lim.threads=stoi(value());if(lim.threads<0)throw runtime_error("--threads must be >= 0");}else if(a=="--max-memory"){lim.maxBytes=stoull(value())<<20;}else if(a=="--seconds")lim.seconds=stod(value());else if(a=="--max-score"){lim.maxScore=stoll(value());lim.scoreCap=true;if(lim.maxScore<-1000000000000LL||lim.maxScore>1000000000000LL)throw runtime_error("--max-score out of range");}else if(a=="--max-depth"){lim.maxDepth=stoi(value());if(lim.maxDepth<1)throw runtime_error("--max-depth must be at least 1");}else if(a=="--beam-width"){lim.beamWidth=stoull(value());if(lim.beamWidth<1)throw runtime_error("--beam-width must be at least 1");}else if(a=="--beam-heuristic"){string v=value();if(v!="static"&&v!="dynamic")throw runtime_error("--beam-heuristic must be static or dynamic");lim.beamDynamic=v=="dynamic";}else if(a=="--seed")lim.seed=stoull(value());else if(a=="--disk-dir")lim.diskDir=value();else if(a=="--disk-buckets"){lim.diskBuckets=stoi(value());if(lim.diskBuckets<1||lim.diskBuckets>65536)throw runtime_error("--disk-buckets must be between 1 and 65536");}else if(a=="--split-depth"){lim.splitDepth=stoi(value());if(lim.splitDepth<0||lim.splitDepth>64)throw runtime_error("--split-depth must be between 0 and 64");}else if(a=="--reverse-depth"){lim.reverseDepth=stoi(value());if(lim.reverseDepth<0)throw runtime_error("--reverse-depth must be >= 0");}else if(a=="--quiet")lim.verbose=false;else if(a=="--no-groups")lim.minGroups=false;else if(a=="--difficulty")lim.difficulty=true;else if(a=="--group-cap")lim.groupCap=(size_t)stoull(value());else if(a.rfind("--",0)==0)throw runtime_error("unknown option: "+a);else if(input.empty())input=a;else throw runtime_error("unexpected argument: "+a);
  }
  return c;
 }
-struct Outcome{int groups=0;int exit=1;string status,algorithm,solution,error,text;bool hasSolution=false,hasLowerScore=false;long long score=0,lowerScore=0;int moves=0,lowerMoves=0;uint64_t states=0,transitions=0,memMB=0;double elapsed=0;};
+struct Outcome{bool groupsOptimal=false;double decisionDensity=-1;int groups=0;int exit=1;string status,algorithm,solution,error,text;bool hasSolution=false,hasLowerScore=false;long long score=0,lowerScore=0;int moves=0,lowerMoves=0;uint64_t states=0,transitions=0,memMB=0;double elapsed=0;};
 static string jstr(const string&s){string r="\"";for(unsigned char ch:s){if(ch=='"'||ch=='\\'){r+='\\';r+=(char)ch;}else if(ch<0x20){char b[8];snprintf(b,sizeof b,"\\u%04x",ch);r+=b;}else r+=(char)ch;}return r+"\"";}
-static string toJson(const Outcome&o){ostringstream j;j<<"{\"exit\":"<<o.exit<<",\"status\":"<<jstr(o.status)<<",\"hasSolution\":"<<(o.hasSolution?"true":"false")<<",\"score\":"<<o.score<<",\"moves\":"<<o.moves<<",\"groups\":"<<o.groups<<",\"solution\":"<<jstr(o.solution)<<",\"lowerMoves\":"<<o.lowerMoves<<",\"hasLowerScore\":"<<(o.hasLowerScore?"true":"false")<<",\"lowerScore\":"<<o.lowerScore<<",\"algorithm\":"<<jstr(o.algorithm)<<",\"states\":"<<o.states<<",\"transitions\":"<<o.transitions<<",\"memoryMB\":"<<o.memMB<<",\"elapsed\":"<<o.elapsed<<",\"error\":"<<jstr(o.error)<<"}";return j.str();}
+static string toJson(const Outcome&o){ostringstream j;j<<"{\"exit\":"<<o.exit<<",\"status\":"<<jstr(o.status)<<",\"hasSolution\":"<<(o.hasSolution?"true":"false")<<",\"score\":"<<o.score<<",\"moves\":"<<o.moves<<",\"groups\":"<<o.groups<<",\"groupsOptimal\":"<<(o.groupsOptimal?"true":"false")<<",\"decisionDensity\":"<<(o.decisionDensity>=0?to_string(o.decisionDensity):"null")<<",\"solution\":"<<jstr(o.solution)<<",\"lowerMoves\":"<<o.lowerMoves<<",\"hasLowerScore\":"<<(o.hasLowerScore?"true":"false")<<",\"lowerScore\":"<<o.lowerScore<<",\"algorithm\":"<<jstr(o.algorithm)<<",\"states\":"<<o.states<<",\"transitions\":"<<o.transitions<<",\"memoryMB\":"<<o.memMB<<",\"elapsed\":"<<o.elapsed<<",\"error\":"<<jstr(o.error)<<"}";return j.str();}
 // Solves one board code. Writes progress lines to LOG; never throws (errors go to Outcome::error, exit 1).
 static Outcome solveBoard(const string&input,Limits lim){
  Outcome o;ostringstream os;
@@ -1390,7 +1413,7 @@ static Outcome solveBoard(const string&input,Limits lim){
   o.algorithm=res.algorithm;o.states=res.states;o.transitions=res.transitions;o.memMB=res.bytes>>20;o.elapsed=timer.elapsed();
   os<<"Algorithm: "<<res.algorithm<<"\n"<<(userDepth>0?"Depth limit: "+to_string(userDepth)+"\n":string())+(lim.scoreCap?"Score limit: "+to_string(lim.maxScore)+"\n":string())<<"States: "<<res.states<<"\nTransitions: "<<res.transitions<<"\nMemory: "<<(res.bytes>>20)<<" MB\nElapsed: "<<timer.elapsed()<<" s\n";
   if(res.solved){int score;auto route=labelAndVerify(b,res.path,score);bool optimal=res.exhaustive;
-   o.status=optimal?"OPTIMAL":"SOLUTION FOUND (optimality not certified)";o.hasSolution=true;o.score=score;o.moves=(int)route.size();o.solution=formatMoves(b,route);{int last=-1;for(const auto&m:route){if(m.ball!=last)o.groups++;last=m.ball;}}
+   o.status=optimal?"OPTIMAL":"SOLUTION FOUND (optimality not certified)";o.groupsOptimal=optimal&&(res.groupsOptimal||route.size()<=1);o.decisionDensity=optimal?res.decisionDensity:-1;o.hasSolution=true;o.score=score;o.moves=(int)route.size();o.solution=formatMoves(b,route);{int last=-1;for(const auto&m:route){if(m.ball!=last)o.groups++;last=m.ball;}}
    os<<o.status<<"\nScore: "<<score<<"\nMoves: "<<o.moves<<"\nGroups: "<<o.groups<<"\nSolution: "<<o.solution<<"\n";
    if(!optimal&&res.provenMoves>0&&res.provenMoves<(int)route.size()){o.lowerMoves=res.provenMoves+1;os<<"Lower bound: at least "<<o.lowerMoves<<" moves\n";}
    if(!optimal)LOG<<"WARNING: search did not complete the layers needed to certify optimality\n";

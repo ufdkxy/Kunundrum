@@ -1,4 +1,6 @@
 :root {
+  /* Opening editor controls may make the page scroll. Keep the board column the same width. */
+  scrollbar-gutter: stable;
   color-scheme: dark;
   --bg: #0c131a;
   --panel: #111c25;
@@ -30,7 +32,7 @@ button:not(:disabled), a, textarea, select { transition: background-color .16s, 
 button:focus-visible, a:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--mint); outline-offset: 4px; }
 a { color: inherit; text-decoration: none; }
 svg { vertical-align: middle; }
-button > svg, #board-hint > svg, .level-card-title svg { width: 16px; height: 16px; flex-shrink: 0; }
+button > svg, .level-card-title svg { width: 16px; height: 16px; flex-shrink: 0; }
 .play-button > svg { width: 12px; height: 12px; }
 .move-code small { margin-left: 2px; font-size: 9px; }
 [data-icon] { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
@@ -140,14 +142,12 @@ body.edit-mode .level-heading > [data-icon] { display: none; }
 .score-adjust { color: #87ba9f; font-size: 9px; }
 .history-chip.active { background: #244037; border-color: #9dccb9; }
 .history-chip.active .move-number { color: #a8c7b9; }
-#cursor-label { color: #8ba0ac; }
 
 /* Controls */
 .control-panel, .replay-panel { padding: 20px; border: 1px solid var(--border); border-radius: 9px; background: var(--panel); }
 .selected-info { display: flex; justify-content: space-between; gap: 10px; margin: 11px 1px 0; font-size: 10px; color: #96aab6; }
 .selected-info .mono { color: #617d8c; }
 .history-controls { display: grid; grid-template-columns: 1.1fr 1fr; gap: 7px; }
-.history-controls kbd { margin-left: auto; font-size: 9px; width: 17px; height: 18px; opacity: .6; }
 .replay-panel .section-heading { margin-bottom: 20px; }
 .input-label { display: block; margin: 17px 0 8px; color: #6e8999; font: 8px var(--mono); letter-spacing: 1.4px; }
 .notation-input, .code-input { display: block; width: 100%; border: 1px solid #334854; border-radius: 6px; background: #0c171f; padding: 11px 12px; color: #c0ddd3; resize: vertical; font: 12px/1.75 var(--mono); }
@@ -156,6 +156,8 @@ body.edit-mode .level-heading > [data-icon] { display: none; }
 .notation-input:focus, .code-input:focus { border-color: #7eab9c; }
 .solution-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 9px; }
 .solution-actions .text-button { font-size: 10px; }
+/* The Load button has its own long-press gesture, not the native text callout. */
+#load-solution { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
 .solution-actions .text-button [data-icon] svg { width: 12px; height: 12px; }
 .replay-transport { display: flex; align-items: center; gap: 6px; margin-top: 19px; padding-top: 16px; border-top: 1px solid #263943; }
 .replay-transport .icon-button { width: 30px; height: 33px; padding: 6px; }
@@ -182,7 +184,6 @@ body.edit-mode .level-heading > [data-icon] { display: none; }
 .chapter-bar { display: flex; flex-direction: column; gap: 3px; min-height: 0; overflow-y: auto; padding-right: 5px; border-right: 1px solid #293e4b; }
 .chapter-button { display: flex; align-items: baseline; justify-content: center; gap: 6px; padding: 7px 4px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: #9fb6c3; text-align: left; }
 .chapter-button strong { font-size: 14px; font-weight: 600; }
-.chapter-button span { font-size: 9px; color: #6b8594; }
 .chapter-button:hover { background: #1a2b35; }
 .chapter-button.empty { opacity: .45; }
 .chapter-button.active { border-color: var(--mint); background: #13222c; color: var(--text); opacity: 1; }
@@ -197,7 +198,6 @@ body.edit-mode .level-heading > [data-icon] { display: none; }
 .level-card.selected { border-color: var(--text); background: #1f3544; box-shadow: inset 0 0 0 1px var(--text); }
 .level-preview { contain: layout paint style; display: flex; align-items: center; justify-content: center; height: 168px; margin-bottom: 6px; padding: 4px; border-radius: 5px; background: #0c1720; overflow: hidden; pointer-events: none; }
 .level-preview svg { display: block; width: 100%; height: 100%; max-height: 100%; }
-.level-preview .coord-label { display: none; }
 .level-card-title { display: flex; align-items: center; justify-content: space-between; gap: 5px; padding: 0 2px; font-size: 14px; font-weight: 600; }
 .level-card-title > span { display: inline-flex; align-items: center; gap: 3px; color: var(--mint); font-size: 14px; font-weight: 500; }
 .help-intro { max-width: 650px; margin-bottom: 24px; color: #b1c2cc; font-size: 14px; line-height: 1.8; }
@@ -377,7 +377,7 @@ body.edit-mode .level-heading > [data-icon] { display: none; }
     }
     .compact-layout .board-svg .trail-line.teleport-step { stroke-dasharray: 5 5; }
     .compact-layout #board-stage { min-height:0; padding:6px; }
-    .compact-layout #board-stage > .board-svg, .compact-layout #board-stage > .board-layers { width:var(--board-fit-width,100%); height:var(--board-fit-height,auto); max-width:100%; flex-shrink:0; }
+    .compact-layout #board-stage > .board-svg, .compact-layout #board-stage > .board-layers { width:var(--board-fit-width,100%); height:var(--board-fit-height,auto); max-width:100%; max-height:none; flex-shrink:0; }
     .compact-layout #board-stage .board-layers > .board-svg { width:100%; height:100%; max-height:none; }
     @media (max-width:900px) {
       .compact-layout .site-header { grid-template-columns:minmax(0,1fr) auto; gap:5px 12px; padding:8px 18px; }
@@ -592,7 +592,7 @@ body.edit-mode .selected-info { display:none; }
 
 .editor-review-thumb{display:block;width:100%}
 .editor-review-thumb canvas{width:100%}
-.editor-json-box .schema-help,#editor-json-box .schema-help{font-size:11px}
+#editor-json-box .schema-help{font-size:11px}
 #editor-json-box pre{overflow:auto;font-size:10px}
 
 /* Solver button (Replay panel) and dialog */
